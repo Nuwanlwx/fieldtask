@@ -45,3 +45,6 @@ Thumbs.db
 # ---- Environment / secrets ----
 *.env
 appsettings.Local.json
+
+# ---- Bicep compiled output (regenerate with `az bicep build`) ----
+infra/*.json
