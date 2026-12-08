@@ -1,0 +1,37 @@
+{
+  "agent": "orchestrator",
+  "permissions": {
+    "deny": [
+      "Read(./**/.env)",
+      "Read(./**/*.env)",
+      "Read(./**/appsettings.Local.json)",
+      "Bash(git push:*)",
+      "Bash(docker push:*)",
+      "Bash(az containerapp:*)",
+      "Bash(az deployment:*)",
+      "Bash(az acr:*)",
+      "Bash(gh workflow run:*)"
+    ],
+    "ask": [
+      "Bash(git commit:*)",
+      "Bash(git merge:*)",
+      "Bash(git rebase:*)",
+      "Bash(dotnet ef database update:*)",
+      "Bash(dotnet user-secrets:*)",
+      "Bash(npm install:*)",
+      "Bash(dotnet add:*)"
+    ],
+    "allow": [
+      "Bash(dotnet build:*)",
+      "Bash(dotnet test:*)",
+      "Bash(dotnet list:*)",
+      "Bash(npm test:*)",
+      "Bash(npm run build:*)",
+      "Bash(npm audit:*)",
+      "Bash(npx prettier:*)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)"
+    ]
+  }
+}

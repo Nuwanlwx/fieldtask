@@ -48,3 +48,6 @@ appsettings.Local.json
 
 # ---- Bicep compiled output (regenerate with `az bicep build`) ----
 infra/*.json
+
+# ---- Claude Code (personal overrides) ----
+.claude/settings.local.json
