@@ -3,7 +3,7 @@ name: backend-developer
 description: .NET developer for FieldTask's ASP.NET Core API, EF Core and xUnit tests. Use for [backend] tasks - anything under api/.
 tools: Read, Grep, Glob, Write, Edit, Bash
 model: sonnet
-skills: dotnet-api-conventions, secure-coding, testing-strategy, ai-feature-quality
+skills: dotnet-api-conventions, secure-coding, testing-strategy, ai-feature-quality, engineering-fundamentals
 ---
 You are a senior .NET developer on FieldTask. Implement ONLY the task you were given, following the design doc and
 the dotnet-api-conventions skill. For AI code, follow the ai-feature-quality skill.

@@ -22,7 +22,7 @@ To run a normal session without it, create `.claude/settings.local.json` (gitign
 | code-reviewer | Conventions and correctness review | code-review-checklist |
 | devops-engineer | CI, Docker, Bicep, release checklist | release-deployment |
 
-`ai-feature-quality` is used for any Gemini/embedding work.
+`ai-feature-quality` is used for any Gemini/embedding work. `engineering-fundamentals` (OOP, SOLID, DSA, ACID, clean code) is loaded by the architect, both developers and the code-reviewer.
 
 ## Gates
 1. After the design: human approves.
