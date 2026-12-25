@@ -54,4 +54,3 @@ export interface TaskSuggestionDto {
   summary: string;
   possibleDuplicates: PossibleDuplicateDto[];
 }
-

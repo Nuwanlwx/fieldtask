@@ -18,7 +18,11 @@ export class TasksEffects {
   // so this effect doesn't need to know the shape of each triggering action.
   loadTasks$ = createEffect(() =>
     this.actions$.pipe(
-      ofType(TasksPageActions.opened, TasksPageActions.filtersChanged, TasksPageActions.pageChanged),
+      ofType(
+        TasksPageActions.opened,
+        TasksPageActions.filtersChanged,
+        TasksPageActions.pageChanged,
+      ),
       withLatestFrom(
         this.store.select(tasksFeature.selectPage),
         this.store.select(tasksFeature.selectPageSize),
@@ -26,12 +30,18 @@ export class TasksEffects {
         this.store.select(tasksFeature.selectSearch),
       ),
       switchMap(([, page, pageSize, status, search]) =>
-        this.api.getTasks({ page, pageSize, status: status ?? undefined, search: search || undefined }).pipe(
-          map((result) => TasksApiActions.tasksLoadedSuccess({ result })),
-          catchError((err: HttpErrorResponse) =>
-            of(TasksApiActions.tasksLoadedFailure({ error: err.error?.detail ?? 'Failed to load tasks.' })),
+        this.api
+          .getTasks({ page, pageSize, status: status ?? undefined, search: search || undefined })
+          .pipe(
+            map((result) => TasksApiActions.tasksLoadedSuccess({ result })),
+            catchError((err: HttpErrorResponse) =>
+              of(
+                TasksApiActions.tasksLoadedFailure({
+                  error: err.error?.detail ?? 'Failed to load tasks.',
+                }),
+              ),
+            ),
           ),
-        ),
       ),
     ),
   );

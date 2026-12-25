@@ -27,7 +27,7 @@ export class AuthService {
   login(credentials: LoginRequest): Observable<LoginResponse> {
     return this.http
       .post<LoginResponse>(`${API_BASE_URL}/auth/login`, credentials)
-      .pipe(tap(result => this.setSession(result)));
+      .pipe(tap((result) => this.setSession(result)));
   }
 
   logout(): void {
@@ -40,7 +40,11 @@ export class AuthService {
   }
 
   private setSession(result: LoginResponse): void {
-    const session: StoredSession = { token: result.token, username: result.username, role: result.role };
+    const session: StoredSession = {
+      token: result.token,
+      username: result.username,
+      role: result.role,
+    };
     this.session.set(session);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
   }

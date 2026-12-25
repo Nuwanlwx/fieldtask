@@ -26,7 +26,9 @@
   @if (t.notes.length) {
     <ul>
       @for (note of t.notes; track note.id) {
-        <li>{{ note.text }} <small>({{ note.createdAt | date: 'short' }})</small></li>
+        <li>
+          {{ note.text }} <small>({{ note.createdAt | date: 'short' }})</small>
+        </li>
       }
     </ul>
   } @else {

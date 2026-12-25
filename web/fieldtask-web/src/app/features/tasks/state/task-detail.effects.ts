@@ -27,7 +27,11 @@ export class TaskDetailEffects {
         return this.api.getTask(id).pipe(
           map((task) => TaskDetailApiActions.taskLoadedSuccess({ task })),
           catchError((err: HttpErrorResponse) =>
-            of(TaskDetailApiActions.taskLoadedFailure({ error: err.error?.detail ?? 'Failed to load task.' })),
+            of(
+              TaskDetailApiActions.taskLoadedFailure({
+                error: err.error?.detail ?? 'Failed to load task.',
+              }),
+            ),
           ),
         );
       }),
