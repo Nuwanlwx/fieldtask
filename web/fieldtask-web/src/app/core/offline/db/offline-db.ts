@@ -1,4 +1,4 @@
-import Dexie, { type Table, type Transaction } from 'dexie';
+import Dexie, { type DBCore, type Middleware, type Table, type Transaction } from 'dexie';
 import type { CachedTask, MetaEntry, OutboxOp } from './offline-db.models';
 
 export interface OfflineDbVersion {
@@ -53,6 +53,28 @@ export function isQuotaExceeded(error: unknown): boolean {
   return false;
 }
 
+/**
+ * Dexie only offers `chromeTransactionDurability` for the whole database, not per transaction.
+ * This DBCore middleware gives the same effect per transaction: every readwrite transaction that
+ * includes the outbox store asks for `durability: 'strict'` ("saved offline" means on disk, human
+ * decision after B4), while cache-only transactions keep the browser default.
+ */
+export const strictOutboxDurability: Middleware<DBCore> = {
+  stack: 'dbcore',
+  name: 'strictOutboxDurability',
+  create: (down) => ({
+    ...down,
+    transaction: (stores, mode, options) =>
+      down.transaction(
+        stores,
+        mode,
+        mode === 'readwrite' && stores.includes('outbox')
+          ? { ...options, durability: 'strict' }
+          : options,
+      ),
+  }),
+};
+
 export class FieldTaskOfflineDb extends Dexie {
   declare tasks: Table<CachedTask, string>;
   declare outbox: Table<OutboxOp, number>;
@@ -71,6 +93,7 @@ export class FieldTaskOfflineDb extends Dexie {
     this.on('versionchange', () => {
       this.close();
     });
+    this.use(strictOutboxDurability);
   }
 
   /** Opens the database and enforces the owner check (defence in depth for US-6.3). */
