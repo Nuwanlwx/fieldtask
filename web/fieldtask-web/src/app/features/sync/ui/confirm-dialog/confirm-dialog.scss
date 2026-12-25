@@ -1,0 +1,29 @@
+dialog {
+  max-width: min(30rem, 92vw);
+  border: 1px solid #999;
+  border-radius: 6px;
+  padding: 1.25rem 1.5rem;
+
+  &::backdrop {
+    background: rgb(0 0 0 / 45%);
+  }
+}
+
+h2 {
+  margin-top: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: flex-end;
+  margin-top: 1.25rem;
+}
+
+.confirm {
+  background: #b3261e;
+  color: #fff;
+  border: 1px solid #8c1d18;
+  border-radius: 4px;
+  padding: 0.4rem 0.9rem;
+}

@@ -36,7 +36,8 @@ export class AuthService {
       .pipe(tap((result) => this.setSession(result)));
   }
 
-  // User-initiated logout. B13 adds the unsynced-changes confirm and the offline DB delete here.
+  // Forget the session. User-initiated logout is orchestrated by OfflineSessionCoordinator.logout()
+  // (unsynced confirm in App, then stop sync and delete the offline DB, then this).
   logout(): void {
     this.clearSession();
   }

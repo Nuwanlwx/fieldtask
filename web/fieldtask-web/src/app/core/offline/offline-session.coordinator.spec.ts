@@ -17,13 +17,20 @@ function setup(options: { enabled?: boolean; userId?: number | null } = {}) {
   const dbManager = {
     open: vi.fn(async (id: number) => void calls.push(`open:${id}`)),
     purgeStale: vi.fn(async (id: number) => void calls.push(`purge:${id}`)),
-    deleteFor: vi.fn(async () => undefined),
+    deleteFor: vi.fn(async (id: number) => void calls.push(`delete:${id}`)),
     close: vi.fn(),
+  };
+  const auth = {
+    userId,
+    logout: vi.fn(() => {
+      calls.push('auth.logout');
+      userId.set(null);
+    }),
   };
   TestBed.configureTestingModule({
     providers: [
       { provide: OFFLINE_ENABLED, useValue: options.enabled ?? true },
-      { provide: AuthService, useValue: { userId } },
+      { provide: AuthService, useValue: auth },
       { provide: SyncService, useValue: sync },
       { provide: OfflineDbManager, useValue: dbManager },
     ],
@@ -33,7 +40,7 @@ function setup(options: { enabled?: boolean; userId?: number | null } = {}) {
     TestBed.tick();
     await coordinator.whenIdle();
   };
-  return { userId, sync, dbManager, calls, settle };
+  return { coordinator, userId, auth, sync, dbManager, calls, settle };
 }
 
 describe('OfflineSessionCoordinator', () => {
@@ -143,5 +150,56 @@ describe('OfflineSessionCoordinator', () => {
     t.dbManager.purgeStale.mockRejectedValue(new Error('x'));
     await t.settle();
     expect(t.sync.start).toHaveBeenCalledWith(5);
+  });
+
+  describe('logout() (B13)', () => {
+    it('stops sync, deletes the user database, then clears the session, in that order', async () => {
+      const t = setup({ userId: 5 });
+      await t.settle();
+      t.calls.length = 0;
+      await t.coordinator.logout();
+      await t.settle();
+      expect(t.calls).toEqual(['stop', 'delete:5', 'auth.logout']);
+    });
+
+    it('the userId -> null reaction afterwards does not stop again or delete again', async () => {
+      const t = setup({ userId: 5 });
+      await t.settle();
+      await t.coordinator.logout();
+      await t.settle();
+      expect(t.sync.stop).toHaveBeenCalledTimes(1);
+      expect(t.dbManager.deleteFor).toHaveBeenCalledTimes(1);
+    });
+
+    it('completes while sync.stop throws (H1 stub) and while the delete fails', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const t = setup({ userId: 5 });
+      t.sync.stop.mockImplementation(() => {
+        throw new Error('Not implemented (H1)');
+      });
+      t.dbManager.deleteFor.mockRejectedValue(new Error('blocked'));
+      await t.settle();
+      await t.coordinator.logout();
+      expect(t.auth.logout).toHaveBeenCalledTimes(1);
+      expect(t.dbManager.deleteFor).toHaveBeenCalledWith(5);
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it('flag off: plain logout, no engine or database work', async () => {
+      const t = setup({ enabled: false, userId: 5 });
+      await t.settle();
+      await t.coordinator.logout();
+      expect(t.calls).toEqual(['auth.logout']);
+      expect(t.dbManager.deleteFor).not.toHaveBeenCalled();
+    });
+
+    it('is queued behind a pending login open, so it cannot be undone by it', async () => {
+      const t = setup({ userId: null });
+      await t.settle();
+      t.userId.set(7);
+      TestBed.tick();
+      await t.coordinator.logout();
+      expect(t.calls).toEqual(['open:7', 'purge:7', 'start:7', 'stop', 'delete:7', 'auth.logout']);
+    });
   });
 });

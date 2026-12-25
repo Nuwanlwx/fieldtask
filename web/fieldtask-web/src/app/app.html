@@ -17,6 +17,15 @@
 <app-offline-banner />
 <app-failed-ops-panel />
 <app-conflict-dialog />
+<app-confirm-dialog
+  [open]="confirmingLogout() !== null"
+  heading="Log out with unsynced changes?"
+  [message]="logoutMessage(confirmingLogout() ?? 0)"
+  confirmLabel="Log out and discard"
+  cancelLabel="Stay logged in"
+  (confirmed)="confirmLogout()"
+  (cancelled)="cancelLogout()"
+/>
 
 @if (notifications.message(); as msg) {
   <div class="banner" role="alert">

@@ -8,7 +8,8 @@ import { SyncService } from './sync.service';
  * Ties the per-user offline database and the sync engine to the session (design 3.12):
  *  - userId set: open `fieldtask-<id>`, run the Q12 stale purge, `sync.start(id)`; the same user
  *    coming back after the session ended (expireSession, US-8.5) is also `resume()`d.
- *  - userId null: `sync.stop()` ONLY. The database is never deleted here; that is the logout flow (B13).
+ *  - userId null: `sync.stop()` ONLY (session expiry keeps the data). Deleting the database is the
+ *    explicit `logout()` below (B13), run on the same queue so the two cannot race.
  * Flag off: does nothing, so no IndexedDB is opened (US-1.2). Every failure is logged and swallowed:
  * offline support must never break login or browsing. Changes are processed one at a time, in order.
  */
@@ -17,6 +18,7 @@ export class OfflineSessionCoordinator {
   private readonly auth = inject(AuthService);
   private readonly sync = inject(SyncService);
   private readonly dbManager = inject(OfflineDbManager);
+  private readonly enabled = inject(OFFLINE_ENABLED);
   private chain: Promise<void> = Promise.resolve();
   /** User whose engine is running. */
   private activeUserId: number | null = null;
@@ -24,7 +26,7 @@ export class OfflineSessionCoordinator {
   private stoppedUserId: number | null = null;
 
   constructor() {
-    if (!inject(OFFLINE_ENABLED)) return;
+    if (!this.enabled) return;
     effect(() => {
       const userId = this.auth.userId();
       untracked(() => this.enqueue(() => this.onUserChanged(userId)));
@@ -34,6 +36,33 @@ export class OfflineSessionCoordinator {
   /** Resolves when everything queued so far has finished (used by tests). */
   whenIdle(): Promise<void> {
     return this.chain;
+  }
+
+  /**
+   * User-initiated logout teardown (design 3.12; the caller has already confirmed any unsynced
+   * changes): stop the engine, close and delete this user's database and registry entry, then
+   * clear the session. Runs on the same queue as session changes, so it cannot interleave with an
+   * open/start. Each step is best effort: a failure is logged and the logout still completes.
+   * Flag off: plain logout, no IndexedDB work.
+   */
+  logout(): Promise<void> {
+    const run = async (): Promise<void> => {
+      const userId = this.auth.userId();
+      if (userId !== null && this.enabled) {
+        await this.stopEngine();
+        this.stoppedUserId = null;
+        try {
+          await this.dbManager.deleteFor(userId);
+        } catch (error) {
+          warn(`could not delete the offline database for user ${userId}`, error);
+        }
+      }
+      // activeUserId is already null, so the userId -> null reaction is a no-op.
+      this.auth.logout();
+    };
+    const result = this.chain.then(run);
+    this.chain = result.catch((error) => warn('logout failed', error));
+    return result;
   }
 
   private enqueue(work: () => Promise<void>): void {
