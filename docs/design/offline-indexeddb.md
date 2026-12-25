@@ -811,6 +811,7 @@ The **human** writes `core/offline/sync.service.ts` (enqueue, registry loop, `cl
 `core/offline/conflict-resolution.ts`. Agents create only compiling interfaces/stubs (methods throw
 `Error('Not implemented - human task H1/H2')`) and **failing** Vitest specs for them (B7, B8). Everything else is built
 against the `SyncService` public API and mocks it in unit tests.
+(Changed by Amendment 2026-12-26 at the end of this document.)
 
 ---
 
@@ -850,7 +851,7 @@ Gate before 1b: human runs `dotnet test` against SQL Server and approves the two
 | B5 | [frontend] | Handler contract types + token + `provideOfflineOpHandler`; `SyncLock` interface; test kit: `createOfflineTestBed`, `runOfflineHandlerContract`, `FakeNoteHandler`, fakes | B4 | new `core/offline/ops/offline-op-handler.ts`, `sync-lock.ts` (interface only), `testing/*` | US-12.2 |
 | B6 | [frontend] | `TaskApiService.changeStatus` / `technicianId` / `getAllTasksForTechnician`; `StatusChangeHandler` + contract spec; create `provide-offline.ts` with its registration line | B3, B5 | `core/task-api.service.ts`, new `ops/status-change.handler.ts` (+spec), new `core/offline/provide-offline.ts` | US-12.4, US-2.7 (client), US-3.1 (request) |
 | B7 | [frontend] | `SyncService` stub (public API compiles, throws), `classify` / `nextRetryDelayMs` stubs; **failing** specs: engine, classify, backoff, extensibility | B5 | new `core/offline/sync.service.ts` (stub), `sync.service.spec.ts`, `sync-classify.spec.ts`, `sync.extensibility.spec.ts` | specs for US-3.2, 3.3, 3.5, 7.1-7.7, 8.1-8.7, 8.9, 9.4, 12.1, 12.3 |
-| H1 | [human] | Implement `sync.service.ts` and `WebLocksSyncLock` until B7 specs pass | B6, B7 | `core/offline/sync.service.ts`, `sync-lock.ts` | US-3.2, 3.3, 3.5, 7.1-7.7, 8.1-8.7, 8.9, 12.1 |
+| H1 | [human] | Implement `sync.service.ts` and `WebLocksSyncLock` until B7 specs pass (see Amendment 2026-12-26: partly agent-written, human-approved) | B6, B7 | `core/offline/sync.service.ts`, `sync-lock.ts` | US-3.2, 3.3, 3.5, 7.1-7.7, 8.1-8.7, 8.9, 12.1 |
 | B8 | [frontend] | `conflict-resolution.ts` stub + **failing** specs (keep mine: rebase + new key; discard chain; re-409 shows again; no resend without choice; failed retry/discard) | B7 | new `core/offline/conflict-resolution.ts` (stub), `conflict-resolution.spec.ts` | specs for US-9.2, 9.3, 9.5, 9.6, US-8.8 (actions) |
 | H2 | [human] | Implement `conflict-resolution.ts` and wire `resolveConflict` / `retryFailed` / `discardFailed` | B8, H1 | `core/offline/conflict-resolution.ts`, `sync.service.ts` | US-9.2, 9.3, 9.5, 9.6, US-8.8 |
 | B9 | [frontend] | `ConnectivityService`; NgRx `sync` feature (state, actions, reducer, selectors, effects); `entity-indicator.ts`; `OfflineSessionCoordinator`; register at root | B4, B6, B7 (API only) | new `core/offline/connectivity.service.ts`, `entity-indicator.ts`, `offline-session.coordinator.ts`, new `features/sync/state/*`, `app.config.ts`, `provide-offline.ts` | US-11.1-11.5, US-10.2, US-14.1, US-8.5 (trigger), US-7.1 (trigger) |
@@ -911,3 +912,14 @@ All Gate 1 items are approved as recommended:
 10. Packages approved: `dexie` ^4, `@angular/service-worker` (via `ng add @angular/pwa`), `fake-indexeddb` (dev only).
 11. Migrations `AddUserTechnicianLink` and `AddIdempotencyRecords` are approved as code. Applying them to any non-test database (e.g. via `dotnet run`) still needs human approval.
 12. Added at Gate 1: `IdempotencyFilter` pushes `IdempotencyKey` into the Serilog `LogContext` for the whole request (not only on replay), so all attempts of one operation can be correlated in logs.
+
+## Amendment (human-approved, 2026-12-26): H1 ownership
+Approved by the human; this changes the ownership in section 8 and the H1 row of the task table. Design and specs are unchanged.
+- The human wrote `classify` and `nextRetryDelayMs` (59/59 `sync-classify.spec.ts`).
+- At the human's explicit request, agents wrote engine slice 1 (`snapshot$`, `start`/`stop`, `enqueue`, view recompute) and
+  slice 2 (drain, triggers, timers, retries, 401 pause/resume, conflicts, `syncNow`, `resume`). Each slice was verified by
+  the orchestrator against the unchanged B7 specs and by the human in the browser (offline change -> pending -> synced).
+- The B7/B8 specs were not edited to make the code pass.
+- Remaining: `retryFailed` / `discardFailed`, `WebLocksSyncLock` (H1) and `conflict-resolution.ts` (H2). The human decides
+  per task who writes them; any agent-written part is recorded here and needs the human's approval like the slices above.
+- 2026-12-26: the human assigned `retryFailed` / `discardFailed` and `WebLocksSyncLock` to an agent.
