@@ -246,3 +246,8 @@ A Technician whose user has no linked technician -> 403. A **Manager** may assig
 4. A 409 whose body has no `current`: the op becomes `failed` with `lastError` (no conflict dialog possible).
 5. `retryFailed` / `discardFailed` on an unknown op id or an op that is not failed: no-op.
 6. `snapshot$` replays the latest value to late subscribers and may emit an empty snapshot before `start()`.
+
+## Decisions (human, 2026-12-26): resolveConflict edge cases (B8 todos)
+1. `resolveConflict` with an unknown op id: no-op.
+2. `resolveConflict` on an op that is not in conflict (pending or failed): no-op.
+3. `resolveConflict` called twice on the same op (e.g. double-click): the second call is a no-op.
