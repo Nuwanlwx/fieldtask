@@ -197,9 +197,23 @@ describe('SyncService', () => {
       await expectNoRequest(bed);
     });
 
-    it.todo(
-      'needs decision: enqueue for an op type with no registered handler (applyOptimistic is impossible): reject, or store and fail at sync time?',
-    );
+    it('Decision 2026-12-26 #1: enqueue of an op type with no handler rejects and stores nothing', async () => {
+      await boot();
+      bed.connectivity.goOffline();
+      await settle();
+      const before = snaps.latest();
+
+      await expect(
+        bed.sync.enqueue('mystery', { kind: 'server', id: 12 }, { status: 'Done' }),
+      ).rejects.toThrow();
+
+      expect(await bed.outbox.all()).toEqual([]);
+      const cached = await bed.cache.getTask('server:12');
+      expect(cached?.view).toEqual(cached?.server); // no optimistic change either
+      await settle();
+      expect(snaps.latest()).toEqual(before);
+      await expectNoRequest(bed);
+    });
   });
 
   describe('drain order and per-task blocking (US-7.1, 7.2, 7.3)', () => {
@@ -611,9 +625,26 @@ describe('SyncService', () => {
       await eventually(() => expect(snaps.latest().stillTrying).toBe(false));
     });
 
-    it.todo(
-      'needs decision: after a status-0 failure the connectivity flips offline in the middle of a drain pass; does the pass stop or continue with other tasks?',
-    );
+    it('Decision 2026-12-26 #2: status 0 stops the drain pass; other tasks wait until online again', async () => {
+      await boot();
+      await queueOffline([12, 'Done'], [13, 'Done']);
+      bed.connectivity.goOnline();
+
+      (await taken(12)).networkError();
+      await eventually(() => expect(bed.connectivity.networkFailureReports).toBe(1));
+
+      await settle();
+      await expectNoRequest(bed); // task 13 is not tried while the device is offline
+      expect(await stored('op-2')).toMatchObject({ status: 'pending', attempts: 0 });
+
+      bed.connectivity.goOnline(); // op-1 is still in its backoff; op-2 is due
+      const second = await taken(13);
+      expect(keyOf(second)).toBe('op-2');
+      second.respond(200, detail(13, { status: 'Done', rowVersion: 'rv-13b' }));
+      await eventually(async () =>
+        expect((await bed.outbox.all()).map((op) => op.opId)).toEqual(['op-1']),
+      );
+    });
   });
 
   describe('401: pause and resume (US-8.4, 8.5)', () => {
@@ -813,11 +844,49 @@ describe('SyncService', () => {
       await expectNoRequest(bed);
     });
 
-    it.todo(
-      'needs decision: does the optimistic view keep showing "mine" for a conflicted op until the user resolves it (design 3.6 says only discard recomputes from server)?',
-    );
-    it.todo(
-      'needs decision: a 409 body without `current` (older API / malformed): fail the op, or conflict with no fields?',
+    it('Decision 2026-12-26 #3: a conflicted op keeps the optimistic view and the indicator until resolved', async () => {
+      await conflictOnTask12();
+      await eventually(async () =>
+        expect((await bed.cache.getTask('server:12'))?.server).toMatchObject({
+          rowVersion: 'rv-99',
+        }),
+      );
+
+      const cached = await bed.cache.getTask('server:12');
+      expect(cached?.view.status).toBe('Done'); // mine, although the server says Assigned
+      expect(cached?.server.status).toBe('Assigned');
+      expect((await bed.cache.listAssigned()).find((t) => t.id === 12)?.status).toBe('Done');
+      await advance(600_000);
+      expect((await bed.cache.getTask('server:12'))?.view.status).toBe('Done');
+      expect(snaps.latest().byEntity).toEqual({ 'server:12': 'conflict' });
+    });
+    it.each([
+      ['no current property', problem(409)],
+      ['an empty body', null],
+    ] as const)(
+      'Decision 2026-12-26 #4: a 409 with %s fails the op with lastError, no conflict',
+      async (_name, body) => {
+        await boot();
+        await enq(12, 'Done');
+
+        (await taken(12)).respond(409, body);
+
+        await eventually(async () => {
+          const op = await stored('op-1');
+          expect(op?.status).toBe('failed');
+          expect(op?.lastError).toMatchObject({ status: 409 });
+          expect(op?.conflict).toBeUndefined();
+        });
+        await eventually(() =>
+          expect(snaps.latest()).toMatchObject({
+            conflicts: [],
+            failed: [{ entityKey: 'server:12', opId: 'op-1', status: 409 }],
+            byEntity: { 'server:12': 'failed' },
+          }),
+        );
+        await advance(600_000);
+        await expectNoRequest(bed); // not resent automatically
+      },
     );
     it.todo(
       'US-9.2, 9.3, 9.5: resolveConflict keepMine / discardMine is specified by B8 (conflict-resolution.spec.ts), not here',
@@ -1086,8 +1155,50 @@ describe('SyncService', () => {
       expect((await bed.cache.getTask('server:12'))?.view.status).toBe('Done');
     });
 
-    it.todo(
-      'needs decision: retryFailed / discardFailed on an unknown opId or on an op that is not failed: reject or no-op?',
+    describe.each(['retryFailed', 'discardFailed'] as const)(
+      'Decision 2026-12-26 #5: %s on an unknown or not-failed op is a no-op',
+      (method) => {
+        it('an unknown opId resolves and changes nothing', async () => {
+          await boot();
+          bed.connectivity.goOffline();
+          await enq(12, 'Done');
+          const before = await bed.outbox.all();
+
+          await expect(bed.sync[method]('op-does-not-exist')).resolves.toBeUndefined();
+
+          expect(await bed.outbox.all()).toEqual(before);
+          expect((await bed.cache.getTask('server:12'))?.view.status).toBe('Done');
+          await expectNoRequest(bed);
+        });
+
+        it('a pending op is left untouched', async () => {
+          await boot();
+          bed.connectivity.goOffline();
+          await enq(12, 'Done');
+          const before = await bed.outbox.all();
+
+          await expect(bed.sync[method]('op-1')).resolves.toBeUndefined();
+
+          expect(await bed.outbox.all()).toEqual(before);
+          expect((await bed.cache.getTask('server:12'))?.view.status).toBe('Done');
+          await expectNoRequest(bed);
+        });
+
+        it('a conflicted op is left untouched', async () => {
+          await boot();
+          await enq(12, 'Done');
+          const current = detail(12, { status: 'Assigned', rowVersion: 'rv-99' });
+          (await taken(12)).respond(409, problem(409, { current }));
+          await eventually(async () => expect((await stored('op-1'))?.status).toBe('conflict'));
+          const before = await bed.outbox.all();
+
+          await expect(bed.sync[method]('op-1')).resolves.toBeUndefined();
+
+          expect(await bed.outbox.all()).toEqual(before);
+          expect((await bed.cache.getTask('server:12'))?.view.status).toBe('Done');
+          await expectNoRequest(bed);
+        });
+      },
     );
   });
 
@@ -1145,8 +1256,37 @@ describe('SyncService', () => {
       await settle();
     });
 
-    it.todo(
-      'needs decision: must snapshot$ replay the current value to a late subscriber, and may it emit before start()? (these specs subscribe before start())',
-    );
+    it('Decision 2026-12-26 #6: a late subscriber immediately gets the latest snapshot', async () => {
+      await boot();
+      bed.connectivity.goOffline();
+      await enq(12, 'Done');
+      await eventually(() => expect(snaps.latest().pendingCount).toBe(1));
+      await settle();
+
+      const late = watchSnapshots(bed.sync); // subscribes after the value was published
+
+      expect(late.history).toHaveLength(1); // replayed synchronously, no wait
+      expect(late.latest()).toEqual(snaps.latest());
+      expect(late.latest()).toMatchObject({
+        pendingCount: 1,
+        byEntity: { 'server:12': 'pending' },
+      });
+    });
+
+    it('Decision 2026-12-26 #6: before start() snapshot$ may emit, but only the empty snapshot', async () => {
+      await setup(); // engine not started
+      await settle();
+
+      for (const snapshot of snaps.history) {
+        expect(snapshot).toEqual({
+          pendingCount: 0,
+          conflicts: [],
+          failed: [],
+          byEntity: {},
+          paused: false,
+          stillTrying: false,
+        });
+      }
+    });
   });
 });

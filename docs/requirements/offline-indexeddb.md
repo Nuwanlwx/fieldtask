@@ -238,3 +238,11 @@ As a Technician, I want clear connectivity feedback, so that I know whether I am
 Option B: a **Technician** may assign a task **only to themselves** and **only if the task has no technician yet**.
 Anything else from a Technician (assigning another technician, or reassigning/taking an already-assigned task) -> 403.
 A Technician whose user has no linked technician -> 403. A **Manager** may assign any task to any technician (unchanged).
+
+## Decisions (human, 2026-12-26): sync engine edge cases (B7 todos)
+1. `enqueue` with an op type that has no handler: reject immediately; nothing is stored.
+2. Status 0 (network failure) during a drain pass: stop the pass (the device is offline).
+3. A conflicted op keeps the user's optimistic view (with the conflict indicator) until the user resolves it.
+4. A 409 whose body has no `current`: the op becomes `failed` with `lastError` (no conflict dialog possible).
+5. `retryFailed` / `discardFailed` on an unknown op id or an op that is not failed: no-op.
+6. `snapshot$` replays the latest value to late subscribers and may emit an empty snapshot before `start()`.
