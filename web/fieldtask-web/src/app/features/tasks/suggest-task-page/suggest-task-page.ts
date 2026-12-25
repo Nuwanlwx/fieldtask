@@ -3,6 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
+import { Store } from '@ngrx/store';
+import { syncFeature } from '../../sync/state/sync.reducer';
 import { TaskApiService } from '../../../core/task-api.service';
 import { TaskSuggestionDto } from '../../../core/models/task.models';
 
@@ -18,6 +20,10 @@ import { TaskSuggestionDto } from '../../../core/models/task.models';
 export class SuggestTaskPage {
   private readonly api = inject(TaskApiService);
   private readonly router = inject(Router);
+  private readonly store = inject(Store);
+
+  // Suggest and create are online-only: nothing is queued (US-13). A draft already on screen stays.
+  readonly online = this.store.selectSignal(syncFeature.selectOnline);
 
   complaintText = signal('');
   suggestion = signal<TaskSuggestionDto | null>(null);
@@ -31,7 +37,7 @@ export class SuggestTaskPage {
   editPriority = signal(3);
 
   getSuggestion(): void {
-    if (!this.complaintText().trim()) return;
+    if (!this.online() || !this.complaintText().trim()) return;
 
     this.loading.set(true);
     this.error.set(null);
@@ -54,7 +60,7 @@ export class SuggestTaskPage {
   // The human-confirm gate: nothing is created until the user explicitly clicks this,
   // using whatever the form holds at that point (the AI draft, possibly edited).
   confirmAndCreate(): void {
-    if (!this.suggestion()) return;
+    if (!this.online() || !this.suggestion()) return;
 
     this.creating.set(true);
     this.error.set(null);

@@ -16,9 +16,16 @@
     ></textarea>
   </label>
 
-  <button type="submit" [disabled]="loading() || !complaintText().trim()">
+  <button
+    type="submit"
+    [disabled]="!online() || loading() || !complaintText().trim()"
+    [attr.aria-describedby]="online() ? null : 'ai-offline-reason'"
+  >
     {{ loading() ? 'Getting suggestion…' : 'Get AI Suggestion' }}
   </button>
+  @if (!online()) {
+    <p id="ai-offline-reason" class="offline-reason">AI suggestions need a connection</p>
+  }
 </form>
 
 @if (error()) {
@@ -69,7 +76,12 @@
     </label>
 
     <div class="actions">
-      <button type="button" (click)="confirmAndCreate()" [disabled]="creating()">
+      <button
+        type="button"
+        (click)="confirmAndCreate()"
+        [disabled]="!online() || creating()"
+        [attr.aria-describedby]="online() ? null : 'ai-offline-reason'"
+      >
         {{ creating() ? 'Creating…' : 'Confirm & Create Task' }}
       </button>
       <button type="button" (click)="discardSuggestion()" [disabled]="creating()">Discard</button>
