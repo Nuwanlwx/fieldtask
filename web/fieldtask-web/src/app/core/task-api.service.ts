@@ -1,10 +1,12 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
+import { syncRequestContext } from './offline/sync-http-context';
 import { API_BASE_URL } from './api-config';
 import { PagedResult } from './models/paged-result';
 import {
   AssignTaskDto,
+  ChangeTaskStatusDto,
   CreateTaskDto,
   SuggestTaskRequestDto,
   TaskDetailDto,
@@ -18,7 +20,10 @@ export interface GetTasksParams {
   pageSize?: number;
   status?: TaskStatus;
   search?: string;
+  technicianId?: number;
 }
+
+const ALL_TASKS_PAGE_SIZE = 100;
 
 @Injectable({ providedIn: 'root' })
 export class TaskApiService {
@@ -32,7 +37,25 @@ export class TaskApiService {
     if (params.status) httpParams = httpParams.set('status', params.status);
     if (params.search) httpParams = httpParams.set('search', params.search);
 
+    if (params.technicianId) httpParams = httpParams.set('technicianId', params.technicianId);
+
     return this.http.get<PagedResult<TaskListItemDto>>(this.baseUrl, { params: httpParams });
+  }
+
+  /** Walks every page for one technician and emits the full list once (offline cache refresh). */
+  getAllTasksForTechnician(technicianId: number): Observable<TaskListItemDto[]> {
+    const fetchPage = (page: number) =>
+      this.getTasks({ technicianId, page, pageSize: ALL_TASKS_PAGE_SIZE });
+    return fetchPage(1).pipe(
+      // An empty page also stops the walk, so a shrinking list can never loop forever.
+      expand((result) =>
+        result.items.length > 0 && result.page * result.pageSize < result.total
+          ? fetchPage(result.page + 1)
+          : EMPTY,
+      ),
+      map((result) => result.items),
+      reduce((all, items) => all.concat(items), [] as TaskListItemDto[]),
+    );
   }
 
   getTask(id: number): Observable<TaskDetailDto> {
@@ -45,6 +68,18 @@ export class TaskApiService {
 
   assignTask(id: number, dto: AssignTaskDto): Observable<TaskDetailDto> {
     return this.http.put<TaskDetailDto>(`${this.baseUrl}/${id}/assign`, dto);
+  }
+
+  /** Per-request Idempotency-Key (not an auth/correlation header, so set here). Used by the sync engine. */
+  changeStatus(
+    id: number,
+    dto: ChangeTaskStatusDto,
+    idempotencyKey: string,
+  ): Observable<TaskDetailDto> {
+    return this.http.put<TaskDetailDto>(`${this.baseUrl}/${id}/status`, dto, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+      context: syncRequestContext(),
+    });
   }
 
   deleteTask(id: number): Observable<void> {

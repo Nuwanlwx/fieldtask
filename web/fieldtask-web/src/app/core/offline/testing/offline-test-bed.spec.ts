@@ -42,7 +42,10 @@ describe('createOfflineTestBed', () => {
   });
 
   it('registers extra handlers and deterministic tokens', () => {
-    expect(TestBed.inject(OFFLINE_OP_HANDLERS).map((h) => h.type)).toEqual(['fakeNote']);
+    expect(TestBed.inject(OFFLINE_OP_HANDLERS).map((h) => h.type)).toEqual([
+      'changeStatus',
+      'fakeNote',
+    ]);
     expect(TestBed.inject(RANDOM)()).toBe(0.5);
     const next = TestBed.inject(ID_GENERATOR);
     expect([next(), next()]).toEqual(['op-1', 'op-2']);

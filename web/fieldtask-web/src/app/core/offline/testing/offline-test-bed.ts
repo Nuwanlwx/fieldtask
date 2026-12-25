@@ -23,16 +23,19 @@ import {
   provideOfflineOpHandler,
   type OfflineOpHandler,
 } from '../ops/offline-op-handler';
+import { StatusChangeHandler } from '../ops/status-change.handler';
 import { DexieOutbox } from '../outbox';
 import { FakeConnectivity } from './fake-connectivity';
 import { FakeSyncLock } from './fake-sync-lock';
 import { newUserId } from './offline-fixtures';
 
 /**
- * Handler classes registered by default (the "real registry"). B6 adds StatusChangeHandler here
- * (same line as in provide-offline.ts); until then the default registry is empty.
+ * Handler classes registered by default (the "real registry"). Mirrors provide-offline.ts:
+ * add a handler to both places.
  */
-export const DEFAULT_TEST_HANDLERS: readonly Type<OfflineOpHandler<any, any>>[] = [];
+export const DEFAULT_TEST_HANDLERS: readonly Type<OfflineOpHandler<any, any>>[] = [
+  StatusChangeHandler,
+];
 
 export interface OfflineTestBedOptions {
   /** Extra handler classes, e.g. FakeNoteHandler. */
@@ -97,7 +100,8 @@ export function createOfflineTestBed(options: OfflineTestBedOptions = {}) {
   };
   const notifications = { show: vi.fn<(message: string) => void>() };
 
-  const handlerTypes = [...DEFAULT_TEST_HANDLERS, ...(options.extraHandlers ?? [])];
+  // A Set: a contract suite may pass a class that is already in the default registry.
+  const handlerTypes = [...new Set([...DEFAULT_TEST_HANDLERS, ...(options.extraHandlers ?? [])])];
   TestBed.configureTestingModule({
     providers: [
       provideHttpClient(withInterceptors([correlationIdInterceptor, authInterceptor])),
