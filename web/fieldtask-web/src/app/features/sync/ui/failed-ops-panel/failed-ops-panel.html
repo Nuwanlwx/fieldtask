@@ -1,0 +1,58 @@
+@if (failed().length) {
+  <section class="panel" aria-labelledby="failed-ops-title">
+    <h2 id="failed-ops-title">Changes that could not be synced</h2>
+    <ul>
+      @for (op of failed(); track op.opId) {
+        <li>
+          <p class="what">
+            <strong>{{ label(op.entityKey) }}</strong> - {{ op.type }}
+          </p>
+          <dl>
+            <dt>Reason</dt>
+            <dd>{{ op.detail ?? 'The server did not give a reason.' }}</dd>
+            <dt>Status</dt>
+            <dd>{{ op.status }}</dd>
+            @if (op.correlationId) {
+              <dt>Correlation id</dt>
+              <dd>
+                <code>{{ op.correlationId }}</code>
+              </dd>
+            }
+          </dl>
+
+          @if (confirmingId() === op.opId) {
+            <div class="confirm" role="group" aria-label="Confirm discard">
+              <span>Discard this change? It will be removed from this device.</span>
+              <button
+                type="button"
+                class="danger"
+                [attr.aria-label]="'Confirm discard of the change for ' + label(op.entityKey)"
+                (click)="confirmDiscard(op.opId)"
+              >
+                Yes, discard
+              </button>
+              <button type="button" (click)="cancelDiscard()">Cancel</button>
+            </div>
+          } @else {
+            <div class="actions">
+              <button
+                type="button"
+                [attr.aria-label]="'Retry the change for ' + label(op.entityKey)"
+                (click)="retry(op.opId)"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                [attr.aria-label]="'Discard the change for ' + label(op.entityKey)"
+                (click)="askDiscard(op.opId)"
+              >
+                Discard
+              </button>
+            </div>
+          }
+        </li>
+      }
+    </ul>
+  </section>
+}

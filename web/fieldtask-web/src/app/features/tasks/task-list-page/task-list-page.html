@@ -28,7 +28,16 @@
   <p class="error" role="alert">{{ error() }}</p>
 }
 
-@if (!loading() && !error()) {
+@if (offlineEmpty()) {
+  <section role="status" class="unavailable">
+    <h3>No tasks saved on this device</h3>
+    <p>
+      You are offline and no tasks have been saved yet. Connect to the internet to load your tasks.
+    </p>
+  </section>
+}
+
+@if (!loading() && !error() && !offlineEmpty()) {
   <table>
     <thead>
       <tr>
@@ -47,7 +56,10 @@
             <a [routerLink]="['/tasks', task.id]">{{ task.id }}</a>
           </td>
           <td>{{ task.title }}</td>
-          <td>{{ task.status }}</td>
+          <td>
+            {{ task.status }}
+            <app-sync-indicator [entityKey]="taskKey(task.id)" />
+          </td>
           <td>{{ task.priority }}</td>
           <td>{{ task.technicianName ?? '—' }}</td>
           <td>{{ task.createdAt | date: 'short' }}</td>

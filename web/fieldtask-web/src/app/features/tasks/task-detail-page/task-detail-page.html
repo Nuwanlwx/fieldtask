@@ -4,6 +4,17 @@
   <p>Loading…</p>
 }
 
+@if (notAvailableOffline()) {
+  <section role="status" class="unavailable">
+    <h2>Not available offline</h2>
+    <p>
+      This task has not been saved on this device. Connect to the internet and open it again to make
+      it available offline.
+    </p>
+    <button type="button" (click)="reload()">Try again</button>
+  </section>
+}
+
 @if (error()) {
   <p class="error" role="alert">{{ error() }}</p>
   <button type="button" (click)="reload()">Retry</button>
@@ -11,6 +22,7 @@
 
 @if (!loading() && !error() && task(); as t) {
   <h2>{{ t.title }}</h2>
+  <app-sync-indicator [entityKey]="taskKey(t.id)" />
   <dl>
     <dt>Status</dt>
     <dd>{{ t.status }}</dd>
@@ -21,6 +33,37 @@
     <dt>Technician</dt>
     <dd>{{ t.technicianName ?? 'Unassigned' }}</dd>
   </dl>
+
+  @if (statusTargets().length) {
+    <h3>Change status</h3>
+    <form class="status-form" (ngSubmit)="changeStatus()">
+      <label>
+        New status
+        <select
+          name="newStatus"
+          [(ngModel)]="newStatus"
+          [disabled]="!!statusDisabledReason() || statusChanging()"
+          [attr.aria-describedby]="statusDisabledReason() ? 'status-disabled-reason' : null"
+        >
+          <option value="">Choose a status</option>
+          @for (target of statusTargets(); track target) {
+            <option [value]="target">{{ target }}</option>
+          }
+        </select>
+      </label>
+      <button type="submit" [disabled]="!newStatus || !!statusDisabledReason() || statusChanging()">
+        {{ statusChanging() ? 'Saving…' : 'Change status' }}
+      </button>
+    </form>
+    @if (statusDisabledReason(); as reason) {
+      <p id="status-disabled-reason">{{ reason }}</p>
+    }
+    @if (statusError()) {
+      <p class="error" role="alert">{{ statusError() }}</p>
+    } @else if (statusQueued()) {
+      <p role="status">Status change saved. It will sync when you are connected.</p>
+    }
+  }
 
   <h3>Notes</h3>
   @if (t.notes.length) {

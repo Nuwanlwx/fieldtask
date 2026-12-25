@@ -1,0 +1,26 @@
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pending {
+  color: #174ea6;
+  background: #e8f0fe;
+}
+
+.failed {
+  color: #b00020;
+  background: #fdecea;
+}
+
+.conflict {
+  color: #6b4a00;
+  background: #fff4d6;
+}

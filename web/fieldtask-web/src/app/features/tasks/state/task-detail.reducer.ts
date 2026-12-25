@@ -17,6 +17,16 @@ export const taskDetailFeature = createFeature({
       ...state,
       loading: true,
       error: null,
+      notAvailableOffline: false,
+    })),
+
+    on(TaskDetailApiActions.taskLoadedFromCache, (state, { task }) => ({
+      ...state,
+      task,
+      loading: false,
+      error: null,
+      fromCache: true,
+      notAvailableOffline: false,
     })),
 
     on(TaskDetailApiActions.taskLoadedSuccess, (state, { task }) => ({
@@ -24,6 +34,37 @@ export const taskDetailFeature = createFeature({
       task,
       loading: false,
       error: null,
+      fromCache: false,
+      notAvailableOffline: false,
+    })),
+
+    on(TaskDetailApiActions.taskNotAvailableOffline, (state) => ({
+      ...state,
+      task: null,
+      loading: false,
+      error: null,
+      fromCache: true,
+      notAvailableOffline: true,
+    })),
+
+    on(TaskDetailPageActions.statusChangeRequested, (state) => ({
+      ...state,
+      statusChanging: true,
+      statusError: null,
+      statusQueued: false,
+    })),
+
+    on(TaskDetailApiActions.statusChangeQueued, (state, { task }) => ({
+      ...state,
+      task,
+      statusChanging: false,
+      statusQueued: true,
+    })),
+
+    on(TaskDetailApiActions.statusChangeFailure, (state, { error }) => ({
+      ...state,
+      statusChanging: false,
+      statusError: error,
     })),
 
     on(TaskDetailApiActions.taskLoadedFailure, (state, { error }) => ({
@@ -83,4 +124,9 @@ export const {
   selectAssignConflict,
   selectDeleting,
   selectDeleteError,
+  selectFromCache,
+  selectNotAvailableOffline,
+  selectStatusChanging,
+  selectStatusError,
+  selectStatusQueued,
 } = taskDetailFeature;

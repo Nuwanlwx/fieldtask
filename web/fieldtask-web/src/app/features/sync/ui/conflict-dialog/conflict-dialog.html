@@ -1,0 +1,76 @@
+<dialog
+  #dialog
+  aria-labelledby="conflict-title"
+  aria-describedby="conflict-help"
+  (cancel)="onCancel($event)"
+>
+  @if (current(); as c) {
+    <h2 id="conflict-title" #heading tabindex="-1">Conflict on {{ label() }}</h2>
+    <p id="conflict-help">
+      This item was changed on the server while your change was waiting to sync. Choose which
+      version to keep.
+    </p>
+    @if (conflicts().length > 1) {
+      <p class="more">{{ conflicts().length - 1 }} more conflict(s) will follow.</p>
+    }
+
+    <table>
+      <caption class="visually-hidden">
+        Your change compared with the server version
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Field</th>
+          <th scope="col">Mine</th>
+          <th scope="col">Server</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (field of c.fields; track field.label) {
+          <tr>
+            <th scope="row">{{ field.label }}</th>
+            <td>{{ field.mine }}</td>
+            <td>{{ field.server }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+
+    <div class="actions">
+      <div>
+        <button
+          type="button"
+          class="keep"
+          (click)="keepMine(c.opId)"
+          aria-label="Keep mine: send my change again, replacing the server version"
+          aria-describedby="keep-help"
+        >
+          Keep mine
+        </button>
+        <p id="keep-help" class="help">Sends your change again, replacing the server value.</p>
+      </div>
+      <div>
+        <button
+          type="button"
+          class="discard"
+          (click)="discardMine(c.opId)"
+          aria-label="Discard mine: delete my change and any later changes that depend on it, and use the server version"
+          aria-describedby="discard-help"
+        >
+          Discard mine
+        </button>
+        <p id="discard-help" class="help">
+          Deletes your change (and later changes that depend on it) and keeps the server version.
+        </p>
+      </div>
+    </div>
+  }
+</dialog>
+
+@if (isHidden()) {
+  <div class="reopen">
+    <button type="button" (click)="review()">
+      Resolve conflict ({{ conflicts().length }} waiting)
+    </button>
+  </div>
+}

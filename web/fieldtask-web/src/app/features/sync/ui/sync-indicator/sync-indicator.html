@@ -1,0 +1,6 @@
+@if (view(); as v) {
+  <span class="indicator" [class]="v.state">
+    <span class="icon" aria-hidden="true">{{ v.icon }}</span>
+    {{ v.label }}
+  </span>
+}

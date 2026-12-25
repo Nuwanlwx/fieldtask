@@ -1,0 +1,22 @@
+<div class="notices" role="status">
+  @if (offline()) {
+    <p class="notice offline">Offline - showing cached data</p>
+  }
+  @if (paused()) {
+    <p class="notice warning">Sync paused - log in again</p>
+  }
+  @if (stillTrying()) {
+    <p class="notice warning">
+      Still trying to sync
+      <span class="hint"
+        >Your changes are saved on this device and will be sent when possible.</span
+      >
+    </p>
+  }
+  @if (updateAvailable()) {
+    <p class="notice update">
+      New version available -
+      <button type="button" (click)="reload()">Reload</button>
+    </p>
+  }
+</div>

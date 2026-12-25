@@ -7,7 +7,12 @@ export const tasksFeature = createFeature({
   reducer: createReducer(
     initialTasksState,
 
-    on(TasksPageActions.opened, (state) => ({ ...state, loading: true, error: null })),
+    on(TasksPageActions.opened, (state) => ({
+      ...state,
+      loading: true,
+      error: null,
+      offlineEmpty: false,
+    })),
 
     // A filter change always jumps back to page 1 — a filtered result set is shorter,
     // so staying on e.g. page 5 would likely land past the end of it.
@@ -18,6 +23,7 @@ export const tasksFeature = createFeature({
       page: 1,
       loading: true,
       error: null,
+      offlineEmpty: false,
     })),
 
     on(TasksPageActions.pageChanged, (state, { page }) => ({
@@ -25,6 +31,20 @@ export const tasksFeature = createFeature({
       page,
       loading: true,
       error: null,
+      offlineEmpty: false,
+    })),
+
+    // Cached rows are shown while the network call runs; the success below replaces them.
+    on(TasksApiActions.tasksLoadedFromCache, (state, { result }) => ({
+      ...state,
+      items: result.items,
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      loading: false,
+      error: null,
+      fromCache: true,
+      offlineEmpty: false,
     })),
 
     on(TasksApiActions.tasksLoadedSuccess, (state, { result }) => ({
@@ -35,6 +55,18 @@ export const tasksFeature = createFeature({
       pageSize: result.pageSize,
       loading: false,
       error: null,
+      fromCache: false,
+      offlineEmpty: false,
+    })),
+
+    on(TasksApiActions.tasksUnavailableOffline, (state) => ({
+      ...state,
+      items: [],
+      total: 0,
+      loading: false,
+      error: null,
+      fromCache: true,
+      offlineEmpty: true,
     })),
 
     on(TasksApiActions.tasksLoadedFailure, (state, { error }) => ({
@@ -61,5 +93,7 @@ export const {
   selectSearch,
   selectLoading,
   selectError,
+  selectFromCache,
+  selectOfflineEmpty,
   selectTotalPages,
 } = tasksFeature;

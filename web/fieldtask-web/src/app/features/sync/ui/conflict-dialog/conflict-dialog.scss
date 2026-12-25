@@ -1,0 +1,66 @@
+dialog {
+  max-width: min(40rem, 92vw);
+  border: 1px solid #999;
+  border-radius: 6px;
+  padding: 1.25rem 1.5rem;
+
+  &::backdrop {
+    background: rgb(0 0 0 / 45%);
+  }
+}
+
+h2 {
+  margin-top: 0;
+
+  &:focus {
+    outline: 2px solid #1976d2;
+    outline-offset: 2px;
+  }
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1rem 0;
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid #ddd;
+  }
+}
+
+.more {
+  font-size: 0.85rem;
+}
+
+.actions {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+
+  > div {
+    flex: 1 1 14rem;
+  }
+}
+
+.help {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: #444;
+}
+
+.reopen {
+  padding: 0.5rem 1.5rem;
+  background: #fff4d6;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

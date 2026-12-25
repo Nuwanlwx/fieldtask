@@ -14,6 +14,16 @@ export interface TaskDetailState {
 
   deleting: boolean;
   deleteError: string | null;
+
+  // True while the task on screen comes from the offline cache (US-2.3).
+  fromCache: boolean;
+  // Offline and never cached: explicit state instead of a spinner or raw error (US-2.4).
+  notAvailableOffline: boolean;
+
+  statusChanging: boolean;
+  statusError: string | null;
+  // The last status change was saved to the outbox (it syncs in the background).
+  statusQueued: boolean;
 }
 
 export const initialTaskDetailState: TaskDetailState = {
@@ -26,4 +36,9 @@ export const initialTaskDetailState: TaskDetailState = {
   assignConflict: false,
   deleting: false,
   deleteError: null,
+  fromCache: false,
+  notAvailableOffline: false,
+  statusChanging: false,
+  statusError: null,
+  statusQueued: false,
 };

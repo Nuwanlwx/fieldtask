@@ -4,11 +4,13 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Store } from '@ngrx/store';
 import { TaskStatus } from '../../../core/models/task.models';
+import { SyncIndicator } from '../../sync/ui/sync-indicator/sync-indicator';
+import { taskKey } from '../state/task-cache';
 import { TasksPageActions } from '../state/tasks.actions';
 import { tasksFeature } from '../state/tasks.reducer';
 
 @Component({
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, SyncIndicator],
   selector: 'app-task-list-page',
   styleUrl: './task-list-page.scss',
   templateUrl: './task-list-page.html',
@@ -21,6 +23,7 @@ export class TaskListPage implements OnInit {
   readonly items = this.store.selectSignal(tasksFeature.selectItems);
   readonly loading = this.store.selectSignal(tasksFeature.selectLoading);
   readonly error = this.store.selectSignal(tasksFeature.selectError);
+  readonly offlineEmpty = this.store.selectSignal(tasksFeature.selectOfflineEmpty);
   readonly page = this.store.selectSignal(tasksFeature.selectPage);
   readonly totalPages = this.store.selectSignal(tasksFeature.selectTotalPages);
 
@@ -28,6 +31,8 @@ export class TaskListPage implements OnInit {
   // once the user clicks "Apply", not on every keystroke.
   statusFilter: TaskStatus | '' = '';
   searchFilter = '';
+
+  protected readonly taskKey = taskKey;
 
   ngOnInit(): void {
     this.store.dispatch(TasksPageActions.opened());
