@@ -8,6 +8,7 @@ export interface TaskListItemDto {
   createdAt: string;
   technicianId: number | null;
   technicianName: string | null;
+  rowVersion: string;
 }
 
 export interface TaskNoteDto {
@@ -35,6 +36,11 @@ export interface CreateTaskDto {
 
 export interface AssignTaskDto {
   technicianId: number;
+  rowVersion: string;
+}
+
+export interface ChangeTaskStatusDto {
+  status: TaskStatus;
   rowVersion: string;
 }
 
