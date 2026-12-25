@@ -56,7 +56,7 @@ public class JwtTokenServiceTests
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "old")], "test"));
 
-        Assert.Throws<InvalidOperationException>(() => principal.ToTaskActor());
+        Assert.Throws<FieldTask.Api.Auth.MissingUserIdException>(() => principal.ToTaskActor());
     }
 
     [Fact]

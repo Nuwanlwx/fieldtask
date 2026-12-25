@@ -1,3 +1,4 @@
+using FieldTask.Api.Auth;
 using FieldTask.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -48,6 +49,29 @@ public class ExceptionHandlingMiddleware(
             StatusCodes.Status502BadGateway,
             "The AI returned an unusable suggestion",
             "The AI service returned a draft that failed validation. Try again, or create the task manually.",
+            LogLevel.Warning),
+
+        // Kestrel throws this while reading the body (over [RequestSizeLimit] with no Content-Length, malformed
+        // chunking, ...). It is the caller's fault, so a 4xx: a 500 would make an offline sync client retry forever.
+        // ex.Message is Kestrel's text and is never sent to the client.
+        BadHttpRequestException bad when bad.StatusCode == StatusCodes.Status413PayloadTooLarge => (
+            StatusCodes.Status413PayloadTooLarge,
+            "Request body too large",
+            "The request body is larger than this endpoint accepts.",
+            LogLevel.Warning),
+
+        BadHttpRequestException => (
+            StatusCodes.Status400BadRequest,
+            "Bad request",
+            "The request could not be read.",
+            LogLevel.Warning),
+
+        // A token issued before "sub" existed: fail closed with "log in again" instead of a 500. One mapping
+        // here covers every action that builds a TaskActor, so no per-action checks.
+        MissingUserIdException => (
+            StatusCodes.Status401Unauthorized,
+            "Unauthorized",
+            "Your session is out of date. Log in again.",
             LogLevel.Warning),
 
         _ => (

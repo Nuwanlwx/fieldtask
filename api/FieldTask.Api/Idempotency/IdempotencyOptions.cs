@@ -21,8 +21,8 @@ public class IdempotencyOptions
     public int MaxStoredResponseBytes { get; set; } = 65536;
 
     // Largest request body the filter will read and hash (413 above it). A status body is about 60 bytes.
-    // Keep in step with [RequestSizeLimit] on the action, which stops Kestrel itself earlier.
-    [Range(1, 1024 * 1024)]
+    // Capped at the [RequestSizeLimit] on the action (which stops Kestrel earlier), so config cannot silently exceed it.
+    [Range(1, DefaultMaxRequestBytes)]
     public int MaxRequestBytes { get; set; } = DefaultMaxRequestBytes;
 
     public const int DefaultMaxRequestBytes = 16 * 1024;

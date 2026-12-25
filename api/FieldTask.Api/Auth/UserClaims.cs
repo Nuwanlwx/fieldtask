@@ -3,6 +3,8 @@ using FieldTask.Api.Services;
 
 namespace FieldTask.Api.Auth;
 
+public class MissingUserIdException() : InvalidOperationException("Token has no user id.");
+
 // The one place that knows how identity claims are spelled in the token. Inbound claim mapping is
 // left on, so the JWT "sub" arrives as ClaimTypes.NameIdentifier.
 public static class UserClaims
@@ -20,10 +22,10 @@ public static class UserClaims
 
     // Tokens issued before the claims existed have no user id; behind [Authorize] that means "log in again".
     // [Idempotent] answers that 401 itself, so the throw below is only the safety net for an action that
-    // calls this without the filter (it would surface as a 500, never as a silently wrong actor).
+    // calls this without the filter: ExceptionHandlingMiddleware maps MissingUserIdException to a 401.
     public static TaskActor ToTaskActor(this ClaimsPrincipal user) =>
         new(
-            user.GetUserId() ?? throw new InvalidOperationException("Token has no user id."),
+            user.GetUserId() ?? throw new MissingUserIdException(),
             user.IsInRole("Manager"),
             user.GetTechnicianId());
 }

@@ -39,6 +39,45 @@ public class ExceptionHandlingMiddlewareTests
     }
 
     [Fact]
+    public async Task BadHttpRequest_PayloadTooLarge_Returns413WithoutMessage()
+    {
+        var context = BuildContext();
+        var middleware = BuildMiddleware(_ => throw new BadHttpRequestException("SECRET kestrel text", 413));
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, context.Response.StatusCode);
+        Assert.DoesNotContain("SECRET", ReadBody(context));
+    }
+
+    [Fact]
+    public async Task BadHttpRequest_Other_Returns400()
+    {
+        var (status, _) = await RunWithException(new BadHttpRequestException("bad chunk", 400));
+
+        Assert.Equal(StatusCodes.Status400BadRequest, status);
+    }
+
+    [Fact]
+    public async Task MissingUserId_Returns401()
+    {
+        var (status, _) = await RunWithException(new FieldTask.Api.Auth.MissingUserIdException());
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, status);
+    }
+
+    [Fact]
+    public void IdempotencyMaxRequestBytes_RangeIsCappedAtRequestSizeLimit()
+    {
+        var range = typeof(FieldTask.Api.Idempotency.IdempotencyOptions)
+            .GetProperty(nameof(FieldTask.Api.Idempotency.IdempotencyOptions.MaxRequestBytes))!
+            .GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.RangeAttribute), false)
+            .Cast<System.ComponentModel.DataAnnotations.RangeAttribute>().Single();
+
+        Assert.Equal(FieldTask.Api.Idempotency.IdempotencyOptions.DefaultMaxRequestBytes, range.Maximum);
+    }
+
+    [Fact]
     public async Task ExceptionMessage_NeverLeaksToClient()
     {
         var context = BuildContext();

@@ -174,7 +174,28 @@ public class ChangeStatusEndpointTests(AuthApiFactory factory) : IClassFixture<A
     [Fact]
     public async Task ChangeStatus_TokenWithoutUserId_Returns401()
     {
-        // A pre-upgrade style token (no sub / technicianId), validly signed.
+        var client = LegacyTokenClient();
+
+        var response = await PutStatus(client, 1, TaskStatusEnum.Done, new byte[8]);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AssignTask_TokenWithoutUserId_Returns401ProblemDetails()
+    {
+        var client = LegacyTokenClient();
+
+        var response = await client.PutAsJsonAsync("/api/v1/tasks/1/assign", new AssignTaskDto(1, new byte[8]), Json);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>(Json);
+        Assert.True(problem.TryGetProperty("correlationId", out _));
+    }
+
+    // A pre-upgrade style token (no sub / technicianId), validly signed.
+    private HttpClient LegacyTokenClient()
+    {
         var client = factory.CreateClient();
         var claims = new[]
         {
@@ -187,9 +208,6 @@ public class ChangeStatusEndpointTests(AuthApiFactory factory) : IClassFixture<A
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", new JwtSecurityTokenHandler().WriteToken(jwt));
-
-        var response = await PutStatus(client, 1, TaskStatusEnum.Done, new byte[8]);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        return client;
     }
 }
