@@ -1,6 +1,6 @@
 // TEST-ONLY: imports vitest and TestBed, so nothing in the app may import this file.
 import type { Type } from '@angular/core';
-import { signal } from '@angular/core';
+import { EnvironmentInjector, createEnvironmentInjector, signal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import {
   HttpTestingController,
@@ -16,18 +16,22 @@ import { authInterceptor } from '../../auth/auth.interceptor';
 import { CLOCK, ID_GENERATOR, RANDOM } from '../../clock';
 import { correlationIdInterceptor } from '../../correlation-id.interceptor';
 import { NotificationService } from '../../notifications/notification.service';
+import { CONNECTIVITY } from '../connectivity';
 import { FieldTaskOfflineDb } from '../db/offline-db';
-import { DexieOfflineCache } from '../offline-cache';
+import { DexieOfflineCache, OFFLINE_CACHE } from '../offline-cache';
 import {
   OFFLINE_OP_HANDLERS,
   provideOfflineOpHandler,
   type OfflineOpHandler,
 } from '../ops/offline-op-handler';
 import { StatusChangeHandler } from '../ops/status-change.handler';
-import { DexieOutbox } from '../outbox';
+import { DexieOutbox, OUTBOX } from '../outbox';
+import { SYNC_LOCK } from '../sync-lock';
+import { SyncService } from '../sync.service';
 import { FakeConnectivity } from './fake-connectivity';
 import { FakeSyncLock } from './fake-sync-lock';
 import { newUserId } from './offline-fixtures';
+import { closeSnapshotWatchers } from './sync-spec-kit';
 
 /**
  * Handler classes registered by default (the "real registry"). Mirrors provide-offline.ts:
@@ -100,6 +104,12 @@ export function createOfflineTestBed(options: OfflineTestBedOptions = {}) {
   };
   const notifications = { show: vi.fn<(message: string) => void>() };
 
+  const db = new FieldTaskOfflineDb(userId);
+  const source = { current: () => db };
+  const cache = new DexieOfflineCache(source, notifications, { now: clock.now });
+  const outbox = new DexieOutbox(source);
+  const ready = db.openForOwner();
+
   // A Set: a contract suite may pass a class that is already in the default registry.
   const handlerTypes = [...new Set([...DEFAULT_TEST_HANDLERS, ...(options.extraHandlers ?? [])])];
   TestBed.configureTestingModule({
@@ -111,17 +121,18 @@ export function createOfflineTestBed(options: OfflineTestBedOptions = {}) {
       { provide: RANDOM, useValue: () => 0.5 },
       { provide: AuthService, useValue: auth },
       { provide: NotificationService, useValue: notifications },
+      { provide: OUTBOX, useValue: outbox },
+      { provide: OFFLINE_CACHE, useValue: cache },
+      { provide: SYNC_LOCK, useValue: lock },
+      { provide: CONNECTIVITY, useValue: connectivity },
       ...handlerTypes.map((handler) => provideOfflineOpHandler(handler)),
     ],
   });
 
   const http = TestBed.inject(HttpTestingController);
   const handlers = TestBed.inject(OFFLINE_OP_HANDLERS, []) as OfflineOpHandler<any, any>[];
-  const db = new FieldTaskOfflineDb(userId);
-  const source = { current: () => db };
-  const cache = new DexieOfflineCache(source, notifications, { now: clock.now });
-  const outbox = new DexieOutbox(source);
-  const ready = db.openForOwner();
+
+  const engines: SyncService[] = [];
 
   const api: TestApi = {
     expect(method, path) {
@@ -145,12 +156,21 @@ export function createOfflineTestBed(options: OfflineTestBedOptions = {}) {
     db,
     /** Resolves when the per-test database is open. Await it before using cache/outbox. */
     ready,
-    /**
-     * Extension point for B7/H1: the real SyncService (built from outbox, cache, handlers, lock,
-     * connectivity, CLOCK, RANDOM, ID_GENERATOR) is assigned here once sync.service.ts exists.
-     * Until then it is undefined and contract case 10 stays a todo.
-     */
-    sync: undefined as unknown,
+    /** The real SyncService (root instance) built from the tokens above. Not started: call `start(bed.userId)`. */
+    get sync(): SyncService {
+      const engine = TestBed.inject(SyncService);
+      if (!engines.includes(engine)) engines.push(engine);
+      return engine;
+    },
+    /** A second engine on the same database/lock/connectivity, e.g. to simulate an app restart. */
+    createSync(): SyncService {
+      const engine = createEnvironmentInjector(
+        [SyncService],
+        TestBed.inject(EnvironmentInjector),
+      ).get(SyncService);
+      engines.push(engine);
+      return engine;
+    },
     /** Runs pending timers and lets pending promises (including IndexedDB callbacks) settle. */
     async flush(): Promise<void> {
       await vi.runOnlyPendingTimersAsync();
@@ -158,6 +178,14 @@ export function createOfflineTestBed(options: OfflineTestBedOptions = {}) {
     },
     /** Call from afterEach: closes and deletes the database and restores real timers. */
     async destroy(): Promise<void> {
+      closeSnapshotWatchers();
+      for (const engine of engines.splice(0)) {
+        try {
+          await engine.stop();
+        } catch {
+          // cleanup only: a stopped or never-started engine may refuse
+        }
+      }
       db.close();
       await Dexie.delete(db.name);
       vi.useRealTimers();

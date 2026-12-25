@@ -1,3 +1,4 @@
+import { InjectionToken } from '@angular/core';
 import { Observable } from 'rxjs';
 import { liveQuery } from 'dexie';
 import { isQuotaExceeded, type OfflineDbSource } from './db/offline-db';
@@ -17,6 +18,9 @@ export interface Outbox {
   /** Emits once on subscribe, then after every change (Dexie: also for writes from other tabs). */
   changes$: Observable<void>;
 }
+
+/** Provided by provide-offline (B9/B12) and by the offline test bed; no default so nothing opens IndexedDB by accident. */
+export const OUTBOX = new InjectionToken<Outbox>('OUTBOX');
 
 export class DexieOutbox implements Outbox {
   readonly changes$ = new Observable<void>((subscriber) => {

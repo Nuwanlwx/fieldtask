@@ -1,12 +1,13 @@
 import { signal } from '@angular/core';
 import { BehaviorSubject } from 'rxjs';
+import type { Connectivity } from '../connectivity';
 
 /**
  * Test double for the ConnectivityService of design 3.7 (B9 creates the real one; make it
  * `implements` a shared interface then). `online` signal + `online$`, plus the two reports the
  * sync engine sends.
  */
-export class FakeConnectivity {
+export class FakeConnectivity implements Connectivity {
   readonly online = signal(true);
   private readonly subject = new BehaviorSubject<boolean>(true);
   readonly online$ = this.subject.asObservable();

@@ -12,6 +12,14 @@ import type { OfflineOpHandler } from '../ops/offline-op-handler';
 import { SYNC_REQUEST } from '../sync-http-context';
 import { createOfflineTestBed, isHttpError, type OfflineTestBed } from './offline-test-bed';
 import { makeOp, makeTask } from './offline-fixtures';
+import {
+  advance,
+  eventually,
+  expectNoRequest,
+  nextRequest,
+  problem,
+  watchSnapshots,
+} from './sync-spec-kit';
 
 export interface OfflineHandlerContractSetup {
   handlerType: Type<OfflineOpHandler<any, any>>;
@@ -41,7 +49,7 @@ function deepFreeze<T>(value: T): T {
 
 /**
  * Contract every OfflineOpHandler must satisfy (design 4.2). Cases 1-9 need only the handler;
- * case 10 needs the sync engine and is a todo until B7/H1.
+ * case 10 needs the sync engine (H1) and fails with its stub until then.
  */
 export function runOfflineHandlerContract(name: string, setup: OfflineHandlerContractSetup): void {
   describe(`offline handler contract: ${name}`, () => {
@@ -174,9 +182,91 @@ export function runOfflineHandlerContract(name: string, setup: OfflineHandlerCon
       expect(stored.payload).toEqual(setup.payload);
     });
 
-    // Needs the sync engine: success removes the op and updates the cache; 503 retries with the
-    // same key; 409 -> conflict with fields; 400 -> failed with detail and correlationId; 401 ->
-    // paused with the op kept. Enabled by B7 (stub + failing specs) / H1 (engine).
-    it.todo('10. through the engine (enabled by B7/H1)');
+    describe('10. through the engine (needs H1)', () => {
+      const { method, path } = setup.expectRequest;
+      const key = entityKey(setup.entityRef);
+      const request = () => nextRequest(bed, method, path);
+      const storedOp = async () => (await bed.outbox.all())[0];
+
+      beforeEach(async () => {
+        await bed.cache.putServerTask(setup.viewFixture, { assigned: true });
+        await bed.sync.start(bed.userId);
+      });
+
+      const enqueue = () => bed.sync.enqueue(handler.type, setup.entityRef, setup.payload);
+
+      it('10. success removes the op and updates the cache', async () => {
+        await enqueue();
+
+        (await request()).respond(200, setup.successResponse);
+
+        await eventually(async () => {
+          expect(await bed.outbox.all()).toEqual([]);
+          const cached = await bed.cache.getTask(key);
+          expect(cached?.server.rowVersion).toBe(setup.successResponse.rowVersion);
+          expect(cached?.view.rowVersion).toBe(setup.successResponse.rowVersion);
+        });
+      });
+
+      it('10. a 503 is retried with the SAME idempotency key', async () => {
+        const op = await enqueue();
+        const first = await request();
+        first.respond(503, problem(503));
+        await eventually(async () => expect((await storedOp())?.attempts).toBe(1));
+
+        await advance(300_000);
+
+        const retry = await request();
+        expect(first.request.request.headers.get('Idempotency-Key')).toBe(op.idempotencyKey);
+        expect(retry.request.request.headers.get('Idempotency-Key')).toBe(op.idempotencyKey);
+        expect(retry.request.request.body).toEqual(setup.payload);
+        expect((await storedOp()).status).toBe('pending');
+      });
+
+      it('10. a 409 becomes a conflict with the handler fields and is not resent', async () => {
+        await enqueue();
+
+        (await request()).respond(409, problem(409, { current: setup.conflictCurrent }));
+
+        await eventually(async () => expect((await storedOp()).status).toBe('conflict'));
+        const op = await storedOp();
+        expect(op.conflict?.current).toEqual(setup.conflictCurrent);
+        expect(op.conflict?.fields).toEqual(handler.describeConflict(op, setup.conflictCurrent));
+        expect(op.conflict?.fields.length).toBeGreaterThanOrEqual(1);
+        await advance(600_000);
+        await expectNoRequest(bed);
+      });
+
+      it('10. a 400 becomes failed with the detail and the correlation id', async () => {
+        await enqueue();
+
+        (await request()).respond(400, problem(400));
+
+        await eventually(async () => {
+          const op = await storedOp();
+          expect(op.status).toBe('failed');
+          expect(op.lastError).toMatchObject({
+            status: 400,
+            detail: 'detail 400',
+            correlationId: 'corr-400',
+          });
+        });
+        await advance(600_000);
+        await expectNoRequest(bed);
+      });
+
+      it('10. a 401 pauses the engine and keeps the op', async () => {
+        const watcher = watchSnapshots(bed.sync);
+        await enqueue();
+
+        (await request()).respond(401, problem(401));
+
+        await eventually(() => expect(watcher.latest().paused).toBe(true));
+        expect(await bed.outbox.all()).toHaveLength(1);
+        expect((await storedOp()).status).toBe('pending');
+        expect(bed.auth.expireSession).not.toHaveBeenCalled();
+        await expectNoRequest(bed);
+      });
+    });
   });
 }

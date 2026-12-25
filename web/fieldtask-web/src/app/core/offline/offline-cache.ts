@@ -1,3 +1,4 @@
+import { InjectionToken } from '@angular/core';
 import type { Clock } from '../clock';
 import type { NotificationService } from '../notifications/notification.service';
 import type { TaskDetailDto, TaskListItemDto } from '../models/task.models';
@@ -20,6 +21,9 @@ export interface OfflineCache {
   getMeta<T>(key: string): Promise<T | undefined>;
   setMeta<T>(key: string, value: T): Promise<void>;
 }
+
+/** Provided by provide-offline (B9/B12) and by the offline test bed; no default factory. */
+export const OFFLINE_CACHE = new InjectionToken<OfflineCache>('OFFLINE_CACHE');
 
 export const CACHE_FULL_MESSAGE =
   'Offline storage is full; some tasks may not be available offline';
