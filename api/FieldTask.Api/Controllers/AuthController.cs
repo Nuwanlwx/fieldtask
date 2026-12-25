@@ -25,7 +25,7 @@ public class AuthController(FieldTaskDbContext db, IJwtTokenService tokenService
         if (result == PasswordVerificationResult.Failed)
             return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid credentials");
 
-        var token = tokenService.CreateToken(user.Username, user.Role);
-        return Ok(new LoginResultDto(token, user.Username, user.Role));
+        var token = tokenService.CreateToken(user);
+        return Ok(new LoginResultDto(token, user.Username, user.Role, user.Id, user.TechnicianId));
     }
 }

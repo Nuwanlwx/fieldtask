@@ -34,7 +34,8 @@ public class CorrelationIdMiddleware(RequestDelegate next)
 
     // The header comes from the client, so don't trust it blindly: cap the length and allow
     // only harmless characters (prevents log injection and oversized values).
-    private static bool IsSafe(string value) =>
+    // internal: the Idempotency-Key header follows the same rule (see IdempotencyFilter).
+    internal static bool IsSafe(string value) =>
         value.Length is > 0 and <= 64 &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':');
 }

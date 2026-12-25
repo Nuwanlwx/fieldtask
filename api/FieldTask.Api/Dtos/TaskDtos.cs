@@ -12,7 +12,8 @@ public record TaskListItemDto(
     int Priority,
     DateTime CreatedAt,
     int? TechnicianId,
-    string? TechnicianName);
+    string? TechnicianName,
+    byte[] RowVersion);
 
 // Shape returned by the single-task endpoint — includes Notes and RowVersion.
 public record TaskDetailDto(
@@ -38,3 +39,10 @@ public record CreateTaskDto(
 public record AssignTaskDto(
     [Range(1, int.MaxValue)] int TechnicianId,
     [Required] byte[] RowVersion);
+
+// Input for PUT /tasks/{id}/status. Status is nullable so a missing value is a 400 rather than
+// silently becoming 0; EnumDataType rejects numbers that are not a defined status (JSON enum
+// conversion accepts integers). SQL Server rowversion is always 8 bytes.
+public record ChangeTaskStatusDto(
+    [Required, EnumDataType(typeof(TaskStatusEnum))] TaskStatusEnum? Status,
+    [Required, Length(8, 8)] byte[] RowVersion);

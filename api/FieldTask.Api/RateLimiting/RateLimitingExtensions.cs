@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace FieldTask.Api.RateLimiting;
 
@@ -8,6 +9,9 @@ public static class RateLimitPolicies
 {
     // One constant, used by both the registration and [EnableRateLimiting] - no magic strings drifting apart.
     public const string AiSuggest = "ai-suggest";
+
+    // PUT /tasks/{id}/status: bounds how many idempotency records one account can create and how often it can write.
+    public const string Status = "status";
 }
 
 public static class RateLimitingExtensions
@@ -39,37 +43,54 @@ public static class RateLimitingExtensions
                     {
                         Status = StatusCodes.Status429TooManyRequests,
                         Title = "Too many requests",
-                        Detail = "You have reached the AI suggestion limit. Try again shortly."
+                        Detail = IsAiSuggest(http)
+                            ? "You have reached the AI suggestion limit. Try again shortly."
+                            : "You are sending requests too quickly. Try again shortly."
                     }
                 });
             };
 
-            options.AddPolicy(RateLimitPolicies.AiSuggest, httpContext =>
-            {
-                // Partition per user, not per IP: behind the Container Apps ingress (Envoy) or carrier NAT,
-                // many users can share one IP. The endpoint is [Authorize], so Name should always be set;
-                // the fallback just avoids a crash.
-                var partitionKey = httpContext.User.Identity?.Name ?? "anonymous";
+            // QueueLimit 0: fail fast. The AI call would hold a connection open while queued; a queued status
+            // write would just hide the overload from a client that already knows how to back off on 429.
+            AddPerUserTokenBucket(options, RateLimitPolicies.AiSuggest, "RateLimiting:Suggest",
+                defaultTokenLimit: 5, defaultTokensPerPeriod: 5, defaultPeriodSeconds: 60);
 
-                return RateLimitPartition.GetTokenBucketLimiter(partitionKey, _ =>
-                {
-                    // Read config here (lazily, once per partition), not at startup - same reason as the
-                    // JwtBearer options in Program.cs: test overrides applied during Build() must be visible.
-                    var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
-
-                    return new TokenBucketRateLimiterOptions
-                    {
-                        TokenLimit = config.GetValue("RateLimiting:Suggest:TokenLimit", 5),        // burst size
-                        TokensPerPeriod = config.GetValue("RateLimiting:Suggest:TokensPerPeriod", 5),
-                        ReplenishmentPeriod = TimeSpan.FromSeconds(
-                            config.GetValue("RateLimiting:Suggest:ReplenishmentPeriodSeconds", 60)),
-                        QueueLimit = 0,          // fail fast - a queued AI call just holds a connection open
-                        AutoReplenishment = true
-                    };
-                });
-            });
+            // Generous: a sync engine replaying an offline queue sends one request per queued change, in sequence.
+            AddPerUserTokenBucket(options, RateLimitPolicies.Status, "RateLimiting:Status",
+                defaultTokenLimit: 30, defaultTokensPerPeriod: 60, defaultPeriodSeconds: 60);
         });
 
         return services;
     }
+
+    private static bool IsAiSuggest(HttpContext http) =>
+        http.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == RateLimitPolicies.AiSuggest;
+
+    private static void AddPerUserTokenBucket(
+        RateLimiterOptions options, string policyName, string configSection,
+        int defaultTokenLimit, int defaultTokensPerPeriod, int defaultPeriodSeconds) =>
+        options.AddPolicy(policyName, httpContext =>
+        {
+            // Partition per user, not per IP: behind the Container Apps ingress (Envoy) or carrier NAT,
+            // many users can share one IP. The endpoints are [Authorize], so Name should always be set;
+            // the fallback just avoids a crash.
+            var partitionKey = httpContext.User.Identity?.Name ?? "anonymous";
+
+            return RateLimitPartition.GetTokenBucketLimiter(partitionKey, _ =>
+            {
+                // Read config here (lazily, once per partition), not at startup - same reason as the
+                // JwtBearer options in Program.cs: test overrides applied during Build() must be visible.
+                var config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+
+                return new TokenBucketRateLimiterOptions
+                {
+                    TokenLimit = config.GetValue($"{configSection}:TokenLimit", defaultTokenLimit),        // burst size
+                    TokensPerPeriod = config.GetValue($"{configSection}:TokensPerPeriod", defaultTokensPerPeriod),
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(
+                        config.GetValue($"{configSection}:ReplenishmentPeriodSeconds", defaultPeriodSeconds)),
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                };
+            });
+        });
 }

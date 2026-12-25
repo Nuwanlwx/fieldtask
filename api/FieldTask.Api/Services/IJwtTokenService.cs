@@ -1,6 +1,8 @@
+using FieldTask.Api.Domain.Entities;
+
 namespace FieldTask.Api.Services;
 
 public interface IJwtTokenService
 {
-    string CreateToken(string username, string role);
+    string CreateToken(User user);
 }

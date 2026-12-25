@@ -39,6 +39,8 @@ public static class DbSeeder
             db.SaveChanges();
         }
 
+        LinkSeededUsers(db);
+
         if (db.ServiceTasks.Any()) return; // already seeded, do nothing
 
         var technicians = db.Technicians.OrderBy(t => t.Id).ToList();
@@ -64,5 +66,31 @@ public static class DbSeeder
 
         db.ServiceTasks.AddRange(tasks);
         db.SaveChanges();
+    }
+
+    // Idempotent and runs on every start (after technicians exist), so databases seeded before the
+    // User<->Technician link existed are backfilled too. alice (Manager) is deliberately not linked.
+    private static void LinkSeededUsers(FieldTaskDbContext db)
+    {
+        var links = new Dictionary<string, string>
+        {
+            ["bruno"] = "Bruno Silva",
+            ["chidi"] = "Chidi Okafor"
+        };
+
+        var changed = false;
+        foreach (var (username, technicianName) in links)
+        {
+            var user = db.Users.FirstOrDefault(u => u.Username == username);
+            if (user is null || user.TechnicianId is not null) continue;
+
+            var technician = db.Technicians.FirstOrDefault(t => t.Name == technicianName);
+            if (technician is null) continue;
+
+            user.TechnicianId = technician.Id;
+            changed = true;
+        }
+
+        if (changed) db.SaveChanges();
     }
 }

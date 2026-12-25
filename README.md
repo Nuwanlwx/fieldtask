@@ -13,10 +13,54 @@ The request pipeline is built in this order, and the order is deliberate. A requ
 3. **Exception handler**: catches anything thrown further down the pipeline and returns a generic 500 `ProblemDetails`. The stack trace goes to the log only, never to the client; the response carries the `correlationId` so support can find the log entry.
 4. **HTTPS redirection**
 5. **CORS**: only the origins listed in `Cors:AllowedOrigins` (the Angular dev server) may call the API from a browser. It runs before authentication and endpoints, and its headers are already on the response if a later step fails.
-6. **Authentication / authorization**: JWT bearer auth (`AddJwtBearer`). `POST /api/v1/auth/login` verifies a username/password against the seeded `Users` table and issues a signed token (`Jwt:SigningKey`, read from configuration at the moment the token handler needs it, not eagerly, so test overrides are respected). Every `TasksController` endpoint requires `[Authorize]`; `DELETE /tasks/{id}` additionally requires the `ManagerOnly` policy (`RequireRole("Manager")`). It runs after CORS so a rejected preflight never reaches it, and before endpoints so no handler runs for an unauthenticated/unauthorized request.
-7. **Endpoints**
+6. **Authentication / authorization**: JWT bearer auth (`AddJwtBearer`). `POST /api/v1/auth/login` verifies a username/password against the seeded `Users` table and issues a signed token (`Jwt:SigningKey`, read from configuration at the moment the token handler needs it, not eagerly, so test overrides are respected). Every `TasksController` endpoint requires `[Authorize]`; `DELETE /tasks/{id}` additionally requires the `ManagerOnly` policy (`RequireRole("Manager")`). `PUT /tasks/{id}/assign` is resource-level (in `TaskService`, see "Assign rule" below). The `technicianId` claim is fixed when the token is issued and stays valid for the token lifetime (8 h): relinking or deleting a user's technician takes effect only at the next login (ownership of a task is still checked against the database on every call). It runs after CORS so a rejected preflight never reaches it, and before endpoints so no handler runs for an unauthenticated/unauthorized request.
+7. **Rate limiter** (`UseRateLimiter`): after authentication so the per-user partition key (the user name) is known, and so unauthenticated 401s never spend anyone's budget. Only endpoints with `[EnableRateLimiting]` are affected (today `POST /tasks/suggest` and `PUT /tasks/{id}/status`); a rejected request gets 429 + `Retry-After`. Limits are per user and configurable (`RateLimiting:Suggest`, `RateLimiting:Status`; the status default is a burst of 30, refilled by 60 per minute).
+8. **Endpoints** (`MapControllers`): MVC filters run inside this step, in this order: authorization filters, then the **`[Idempotent]` resource filter** (see "Idempotency" below), then model binding and the `[ApiController]` 400, then the action. The filter is deliberately *not* a pipeline step, so the order above is unchanged.
 
 Every `ProblemDetails` body the API returns (400, 404, 409, 500) includes the same `correlationId`, so an error a user reports can be traced to its log lines.
+
+## Status endpoint
+
+`PUT /api/v1/tasks/{id}/status` with body `{ "status": "Done", "rowVersion": "<base64>" }` and a mandatory `Idempotency-Key` header. It exists so a technician (possibly offline, replaying a queue later) can change a task's status without a lost update.
+
+- **Rules** (`Domain/TaskStatusTransitions.cs`, the server is the authority): a Technician may move only their own task between `Assigned` and `Done`; a Manager may move any task to any status (except `Assigned` on a task with no technician). Ownership is checked in `TaskService` on the server's current state, not in the controller.
+- **Check order**: 404 (no such task) -> 403 (not yours) -> 409 (stale `rowVersion`) -> 422 (transition not allowed). A no-op change (same status) still goes through the `rowVersion` check.
+- **Abuse limits**: body capped at 16 KB (413) and a per-user token bucket (`RateLimiting:Status`, 429 + `Retry-After`); both are applied before a record is created.
+- **Responses**: 200 `TaskDetailDto` (with the new `rowVersion`); 400 invalid body or missing/invalid `Idempotency-Key`; 401; 403; 404; 413; 409 with the server's current task in `extensions.current` (same shape as assign, `ConflictResults`); 422 (also: key reused with another request); 429 + `Retry-After` (user over the rate limit; `Retry-After: 1` when the same key is still being processed).
+- Every `ProblemDetails` carries `correlationId`; the success log line is `Task {TaskId} status {From} -> {To} by user {UserId}`.
+
+## Assign rule
+
+`PUT /api/v1/tasks/{id}/assign` (decision recorded in `docs/requirements/offline-indexeddb.md`, option B). Without it, a technician could assign any task to themselves and then pass the status endpoint's ownership check.
+
+- **Manager**: may assign any task to any technician.
+- **Technician**: only when the task currently has **no technician** and `technicianId` is **their own** (from the token). Anything else (another technician, a task that already has one, a user with no linked technician) is **403**.
+- **Check order**: 404 (no such task) -> 403 -> 400 (technician not found) -> 409 (stale `rowVersion`). The outcome is `AssignOutcome.Forbidden`; the actor comes from the token (`TaskActor`), as in the status endpoint.
+
+## Idempotency
+
+A retried write (network timeout, offline queue resend) must not be applied twice. Actions marked `[Idempotent]` (today only the status endpoint; `/tasks/suggest` is deliberately not) require an `Idempotency-Key` header (1-64 characters of `A-Za-z0-9-_.:`, the same rule as the correlation id).
+
+**Where it runs.** `IdempotentAttribute` is an `IFilterFactory` that creates the scoped `IdempotencyFilter`, an MVC *resource filter*: after authorization filters, before model binding. So 401, policy 403 and rate-limit 429 never reach it and never create a record, a replay never touches the service, and an exception thrown inside still goes to `ExceptionHandlingMiddleware`. It is opt-in per action; a new idempotent endpoint only adds the attribute.
+
+**Algorithm** ("claim first, then execute"; persistence is `IIdempotencyStore`, the filter only speaks HTTP):
+1. No user id in the token -> 401 "Please log in again". Missing/invalid key -> 400.
+2. Hash `METHOD \n path+query \n raw body` (SHA-256 hex). The same key on another task or body therefore has another hash.
+3. `TryBeginAsync(userId, key, hash)` inserts a record with `StatusCode = NULL` (in progress). The **unique index on `(UserId, Key)`** decides which of several concurrent identical requests wins; this is what guarantees "exactly one executes".
+   - finished with the same hash -> **replay**: the stored status, content type, `Location` and body are sent again with `Idempotency-Replayed: true`; the action does not run;
+   - same key, different hash -> **422**;
+   - still in progress -> **429 + `Retry-After: 1`**. (The IETF draft suggests 409, but our client already treats 409 as "conflict, ask the user"; 429 makes it wait, resend and get the replay.)
+   - in progress but the lease (`LockedUntil`, 30 s) has run out (the server died mid-request) -> the request takes the record over and executes.
+   - **Claim fencing**: every claim and every takeover stores a fresh `ClaimToken` (Guid) and hands it to its owner. `CompleteAsync` and `AbandonAsync` match it in their `WHERE`, so a request that was only slow can never delete or overwrite the takeover's claim.
+4. The winner runs with `Response.Body` wrapped in a copy stream. 2xx and 4xx responses are stored (`CompleteAsync`) - a 409/422 is a legitimate answer and is replayed; an unhandled exception, cancellation, a 5xx or a response over `MaxStoredResponseBytes` drops the claim (`AbandonAsync`) so a retry executes again. Both use `CancellationToken.None`, because the request token may already be cancelled.
+5. **Limits**: the filter reads at most `Idempotency:MaxRequestBytes` (16 KB) of body (`Content-Length` first, then the read loop counts; over it -> **413** before any record is created); the status action also has `[RequestSizeLimit]`, which makes Kestrel stop earlier. `Key` uses a binary collation (`Latin1_General_100_BIN2`), so keys are **case-sensitive**.
+6. Scope: records belong to the user from the validated JWT, never from the request, so one user can never receive another user's response. Records live 24 hours (`ExpiresAt`); an expired record is treated as absent when it is read (lazy expiry), and `IdempotencyCleanupService` (hosted, hourly, `PurgeExpiredAsync` in batches of 1 000, uses `IClock`) bounds the table size.
+
+**Known window.** The business write and `CompleteAsync` are two transactions (we never hold a transaction across the action, which may call Gemini in later slices). If the process dies between them, the lease expires and a retry executes again; for the status endpoint the `rowVersion` is then stale, so the answer is a 409, never a double apply.
+
+**Logging.** The filter pushes `IdempotencyKey` into Serilog's `LogContext` for the whole request, so every attempt of one operation (first try, retries after a 5xx, the replay) can be found with one search, next to `CorrelationId`.
+
+**Config** (`appsettings.json`, section `Idempotency`, no secrets): `RetentionHours` 24, `LeaseSeconds` 30, `MaxStoredResponseBytes` 65536, `MaxRequestBytes` 16384, `CleanupIntervalMinutes` 60. CORS exposes `Idempotency-Replayed` so the SPA can read it.
 
 ## Logging
 
@@ -96,7 +140,7 @@ This is a focused exercise to keep full-stack patterns sharp, not production sof
 
 **Reliability & delivery**
 - xUnit tests exist (`FieldTask.Tests` — `TaskServiceTests`, `AuthEndpointTests`, a real `WebApplicationFactory` integration test against SQL Server), but there's no CI pipeline running them automatically — nothing currently blocks a regression from being committed and pushed.
-- No idempotency handling on POST — a retried request (e.g. after a network blip) would create a duplicate task.
+- Idempotency exists only where `[Idempotent]` is applied (the status endpoint, see "Idempotency"). `POST /api/v1/tasks` is not covered yet, so a retried create (e.g. after a network blip) would still create a duplicate task.
 - No graceful shutdown handling for in-flight requests during a deploy.
 
 **Deliberate simplifications** (not gaps so much as scope decisions, worth being able to explain)

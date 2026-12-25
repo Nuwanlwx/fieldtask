@@ -11,6 +11,8 @@ public class TaskServiceTests
 {
     // NullLogger.Instance satisfies TaskService's ILogger<TaskService> dependency without
     // writing anywhere - the tests don't care what gets logged, only what TaskService returns.
+    private static readonly TaskActor Manager = new(1, true, null);
+
     private static TaskService BuildService(FieldTask.Api.Data.FieldTaskDbContext db, IEmbeddingService? embeddings = null) =>
     new(db, new FakeClock(new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)),
         NullLogger<TaskService>.Instance, embeddings ?? new FakeEmbeddingService());
@@ -78,7 +80,7 @@ public class TaskServiceTests
         using var db = testDb.CreateContext();
         var service = BuildService(db);
 
-        var result = await service.AssignTaskAsync(taskId, new AssignTaskDto(technicianId, rowVersion));
+        var result = await service.AssignTaskAsync(taskId, new AssignTaskDto(technicianId, rowVersion), Manager);
 
         Assert.Equal(AssignOutcome.Success, result.Outcome);
         Assert.NotNull(result.Task);
@@ -114,16 +116,87 @@ public class TaskServiceTests
         using (var firstDb = testDb.CreateContext())
         {
             var firstResult = await BuildService(firstDb)
-                .AssignTaskAsync(taskId, new AssignTaskDto(technicianId, staleRowVersion));
+                .AssignTaskAsync(taskId, new AssignTaskDto(technicianId, staleRowVersion), Manager);
             Assert.Equal(AssignOutcome.Success, firstResult.Outcome);
         }
 
         // "Client B" still has the OLD RowVersion and tries to save with it -> must be rejected.
         using var secondDb = testDb.CreateContext();
         var secondResult = await BuildService(secondDb)
-            .AssignTaskAsync(taskId, new AssignTaskDto(technicianId, staleRowVersion));
+            .AssignTaskAsync(taskId, new AssignTaskDto(technicianId, staleRowVersion), Manager);
 
         Assert.Equal(AssignOutcome.ConcurrencyConflict, secondResult.Outcome);
-        Assert.Null(secondResult.Task);
+        // A conflict now carries the server's current task (Gate 1 #2), so the client needs no extra GET.
+        Assert.NotNull(secondResult.Task);
+        Assert.Equal(technicianId, secondResult.Task!.TechnicianId);
+        Assert.False(staleRowVersion.SequenceEqual(secondResult.Task.RowVersion));
+    }
+
+    [Fact]
+    public async Task GetTasks_FiltersByTechnicianId()
+    {
+        using var testDb = new SqlServerTestDatabase();
+        int brunoId;
+        using (var seedDb = testDb.CreateContext())
+        {
+            var bruno = new Technician { Name = "Bruno Silva", Skill = "Electrical" };
+            var chidi = new Technician { Name = "Chidi Okafor", Skill = "Plumbing" };
+            seedDb.Technicians.AddRange(bruno, chidi);
+            await seedDb.SaveChangesAsync();
+            brunoId = bruno.Id;
+            seedDb.ServiceTasks.AddRange(
+                new ServiceTask { Title = "B1", Status = TaskStatusEnum.Assigned, TechnicianId = bruno.Id },
+                new ServiceTask { Title = "B2", Status = TaskStatusEnum.Done, TechnicianId = bruno.Id },
+                new ServiceTask { Title = "C1", Status = TaskStatusEnum.Assigned, TechnicianId = chidi.Id },
+                new ServiceTask { Title = "Unassigned", Status = TaskStatusEnum.Open });
+            await seedDb.SaveChangesAsync();
+        }
+
+        using var db = testDb.CreateContext();
+        var result = await BuildService(db).GetTasksAsync(1, 10, null, null, technicianId: brunoId);
+
+        Assert.Equal(2, result.Total);
+        Assert.All(result.Items, i => Assert.Equal(brunoId, i.TechnicianId));
+    }
+
+    [Fact]
+    public async Task GetTasks_PagesHaveStableOrder_WhenCreatedAtTies()
+    {
+        using var testDb = new SqlServerTestDatabase();
+        var sameInstant = new DateTime(2026, 1, 1, 8, 0, 0, DateTimeKind.Utc);
+        using (var seedDb = testDb.CreateContext())
+        {
+            for (var i = 0; i < 7; i++)
+                seedDb.ServiceTasks.Add(new ServiceTask { Title = $"T{i}", CreatedAt = sameInstant });
+            await seedDb.SaveChangesAsync();
+        }
+
+        using var db = testDb.CreateContext();
+        var service = BuildService(db);
+        var ids = new List<int>();
+        for (var page = 1; page <= 4; page++)
+            ids.AddRange((await service.GetTasksAsync(page, 2, null, null)).Items.Select(i => i.Id));
+
+        Assert.Equal(7, ids.Count);
+        Assert.Equal(7, ids.Distinct().Count());               // no row repeated across pages
+        Assert.Equal(ids.OrderByDescending(x => x), ids);      // Id breaks the CreatedAt tie, newest first
+    }
+
+    [Fact]
+    public async Task GetTasks_ItemsCarryRowVersion()
+    {
+        using var testDb = new SqlServerTestDatabase();
+        using (var seedDb = testDb.CreateContext())
+        {
+            seedDb.ServiceTasks.Add(new ServiceTask { Title = "With version" });
+            await seedDb.SaveChangesAsync();
+        }
+
+        using var db = testDb.CreateContext();
+        var item = (await BuildService(db).GetTasksAsync(1, 10, null, null)).Items.Single();
+        var detail = await BuildService(db).GetTaskByIdAsync(item.Id);
+
+        Assert.Equal(8, item.RowVersion.Length);
+        Assert.Equal(detail!.RowVersion, item.RowVersion);
     }
 }

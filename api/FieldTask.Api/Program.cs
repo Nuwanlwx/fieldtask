@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using FieldTask.Api.Data;
+using FieldTask.Api.Idempotency;
 using FieldTask.Api.Middleware;
 using FieldTask.Api.RateLimiting;
 using FieldTask.Api.Services;
@@ -13,10 +14,15 @@ using System.Text;
 var builder = WebApplication.CreateBuilder(args);
 
 // Serilog replaces the built-in logger. Levels and sinks come from the "Serilog" section of appsettings.json.
+// preserveStaticLogger: the host keeps its OWN logger and never assigns the process-wide Log.Logger. Without it,
+// two hosts alive in one process (parallel WebApplicationFactory tests) overwrite each other's logger, so log
+// events land in the wrong host's sinks. Consequence: the static Log.Logger stays the silent default logger, so
+// anything that falls back to it must be pointed at the host's logger explicitly (see UseSerilogRequestLogging below).
 builder.Host.UseSerilog((context, services, loggerConfig) => loggerConfig
     .ReadFrom.Configuration(context.Configuration)
     .ReadFrom.Services(services)
-    .Enrich.FromLogContext());
+    .Enrich.FromLogContext(),
+    preserveStaticLogger: true);
 
 // Add services to the container.
 builder.Services.AddControllers()
@@ -36,7 +42,7 @@ builder.Services.AddCors(options => options.AddPolicy("AngularDev", policy => po
     .AllowAnyHeader()
     .AllowAnyMethod()
     .AllowCredentials() // needed in Phase 3 so the browser sends the auth cookie
-    .WithExposedHeaders(CorrelationIdMiddleware.HeaderName, "Retry-After"))); // lets Angular read these headers
+    .WithExposedHeaders(CorrelationIdMiddleware.HeaderName, "Retry-After", StoredResponseResult.ReplayedHeader))); // lets Angular read these headers
 
 builder.Services.AddDbContext<FieldTaskDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
@@ -49,6 +55,15 @@ builder.Services.AddScoped<IAiSuggestionService, AiSuggestionService>();
 builder.Services.AddScoped<IEmbeddingService, EmbeddingService>();
 builder.Services.AddScoped<ITaskSearchService, TaskSearchService>();
 builder.Services.AddFieldTaskRateLimiting();
+
+// Idempotent writes: the [Idempotent] resource filter, its store and the hourly cleanup job.
+builder.Services.AddOptions<IdempotencyOptions>()
+    .Bind(builder.Configuration.GetSection(IdempotencyOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddScoped<IIdempotencyStore, IdempotencyStore>();
+builder.Services.AddScoped<IdempotencyFilter>();
+builder.Services.AddHostedService<IdempotencyCleanupService>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer();
@@ -91,7 +106,8 @@ using (var scope = app.Services.CreateScope())
 
 // ---- Middleware pipeline: ORDER MATTERS. A request flows down this list, the response flows back up. ----
 app.UseMiddleware<CorrelationIdMiddleware>();       // 1. tag the request first, so everything below is traceable
-app.UseSerilogRequestLogging();                     // 2. one summary log line per request, sees the final status
+app.UseSerilogRequestLogging(o =>                   // 2. one summary log line per request, sees the final status.
+    o.Logger = app.Services.GetRequiredService<Serilog.ILogger>()); //    Host's logger: without it the middleware writes to the (silent) static Log.
 app.UseMiddleware<ExceptionHandlingMiddleware>();   // 3. catches anything thrown below, returns a 500 ProblemDetails
 app.UseHttpsRedirection();
 app.UseCors("AngularDev");                          // 4. before auth and endpoints
