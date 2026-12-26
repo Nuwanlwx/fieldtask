@@ -14,9 +14,8 @@ import { OFFLINE_ENABLED } from './offline.config';
 import { OFFLINE_OP_HANDLERS } from './ops/offline-op-handler';
 import { StatusChangeHandler } from './ops/status-change.handler';
 import { DexieOutbox, OUTBOX } from './outbox';
-import { PlaceholderSyncLock } from './placeholder-sync-lock';
 import { provideOffline } from './provide-offline';
-import { SYNC_LOCK } from './sync-lock';
+import { SYNC_LOCK, WebLocksSyncLock } from './sync-lock';
 
 function configure(enabled: boolean) {
   TestBed.configureTestingModule({
@@ -55,10 +54,10 @@ describe('provideOffline (with the H1 SyncService stub)', () => {
     expect(TestBed.inject(OFFLINE_CACHE)).toBeInstanceOf(DexieOfflineCache);
   });
 
-  it('provides connectivity, the placeholder lock and the status handler', () => {
+  it('provides connectivity, the Web Locks lock and the status handler', () => {
     configure(false);
     expect(TestBed.inject(CONNECTIVITY)).toBe(TestBed.inject(ConnectivityService));
-    expect(TestBed.inject(SYNC_LOCK)).toBeInstanceOf(PlaceholderSyncLock);
+    expect(TestBed.inject(SYNC_LOCK)).toBeInstanceOf(WebLocksSyncLock);
     expect(TestBed.inject(OFFLINE_OP_HANDLERS).map((h) => h.constructor)).toEqual([
       StatusChangeHandler,
     ]);

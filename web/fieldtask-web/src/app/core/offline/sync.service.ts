@@ -1,8 +1,8 @@
 /**
  * H1: classify/backoff written by the human; engine slice 1 (snapshot$, start/stop, enqueue, view
  * recompute) and slice 2 (drain, triggers, timers, syncNow, resume) written by an agent at the
- * human's request (2026-12-26). Still to do: retryFailed/discardFailed, WebLocksSyncLock and
- * resolveConflict (H2).
+ * human's request (2026-12-26), as were retryFailed/discardFailed (slice 1b) and WebLocksSyncLock
+ * (sync-lock.ts). H1 is complete except resolveConflict (H2).
  *
  * Specs this engine must satisfy without edits: sync-classify.spec.ts, sync.service.spec.ts,
  * sync.extensibility.spec.ts, ops/status-change.handler.spec.ts, testing/fake-note.handler.spec.ts.
@@ -26,7 +26,7 @@ import {
 import { OUTBOX } from './outbox';
 import { SYNC_LOCK } from './sync-lock';
 
-const NOT_IMPLEMENTED = 'Not implemented (H1)';
+const NOT_IMPLEMENTED = 'Not implemented (H2)';
 
 function notImplemented(): never {
   throw new Error(NOT_IMPLEMENTED);
@@ -598,14 +598,61 @@ export class SyncService {
     });
   }
 
-  retryFailed(opId: string): Promise<void> {
-    void opId;
-    return notImplemented();
+  // ---- failed ops (design 3.6, Q4) ----------------------------------------------------------
+
+  /**
+   * Q4: the user chose "try again". The op goes back to the front of its task's line as a fresh
+   * pending op. Unknown or not-failed ids do nothing (requirements decision 2026-12-26 #5).
+   */
+  async retryFailed(opId: string): Promise<void> {
+    const op = await this.findFailed(opId);
+    if (!op) return;
+    // A NEW idempotency key: the server may have stored its answer to the old key (the 403/400),
+    // and would replay that answer instead of looking at the request again.
+    const { lastError: _dropped, ...rest } = op;
+    await this.outbox.update({
+      ...rest,
+      status: 'pending',
+      attempts: 0,
+      nextAttemptAt: this.clock.now(),
+      idempotencyKey: this.newId(),
+    });
+    await this.afterFailedOpChange(op.entityKey);
   }
 
-  discardFailed(opId: string): Promise<void> {
-    void opId;
-    return notImplemented();
+  /**
+   * Q4: the user chose "discard". Ops queued behind it were built on top of it, so they go too;
+   * the view is recomputed from the server state, which is the "revert" (design 3.4).
+   */
+  async discardFailed(opId: string): Promise<void> {
+    const op = await this.findFailed(opId);
+    if (!op) return;
+    await this.outbox.remove(this.dependentChain(await this.outbox.all(), op));
+    await this.afterFailedOpChange(op.entityKey);
+  }
+
+  private async findFailed(opId: string): Promise<OutboxOp | undefined> {
+    const op = (await this.outbox.all()).find((candidate) => candidate.opId === opId);
+    return op?.status === 'failed' ? op : undefined;
+  }
+
+  /**
+   * The op plus everything whose dependsOn chain leads to it. ops are in seq order and an op only
+   * depends on an earlier one, so one pass with a Set finds the whole chain: O(n).
+   * (Private on purpose: conflict-resolution.ts has its own H2 stub for the same idea.)
+   */
+  private dependentChain(ops: OutboxOp[], root: OutboxOp): string[] {
+    const chain = new Set<string>([root.opId]);
+    for (const op of ops) {
+      if (op.dependsOn !== null && chain.has(op.dependsOn)) chain.add(op.opId);
+    }
+    return [...chain];
+  }
+
+  private async afterFailedOpChange(key: string): Promise<void> {
+    await this.recomputeView(key);
+    await this.emitSnapshot();
+    this.requestDrain();
   }
 
   /** Delegates to conflict-resolution.ts (H2/B8). */

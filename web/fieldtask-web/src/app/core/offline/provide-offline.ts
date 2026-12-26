@@ -16,8 +16,7 @@ import { OFFLINE_ENABLED } from './offline.config';
 import { provideOfflineOpHandler } from './ops/offline-op-handler';
 import { StatusChangeHandler } from './ops/status-change.handler';
 import { DexieOutbox, OUTBOX } from './outbox';
-import { PlaceholderSyncLock } from './placeholder-sync-lock';
-import { SYNC_LOCK } from './sync-lock';
+import { SYNC_LOCK, WebLocksSyncLock } from './sync-lock';
 
 /**
  * Offline providers (design 3.1). Flag on: Dexie repositories over the per-user database that
@@ -42,8 +41,7 @@ export function provideOffline(): EnvironmentProviders {
             )
           : new InMemoryOfflineCache(inject(CLOCK), inject(OUTBOX)),
     },
-    // H1: replace with WebLocksSyncLock. Placeholder: grants at once, no cross-tab exclusion.
-    { provide: SYNC_LOCK, useClass: PlaceholderSyncLock },
+    { provide: SYNC_LOCK, useClass: WebLocksSyncLock },
     { provide: CONNECTIVITY, useExisting: ConnectivityService },
     provideOfflineOpHandler(StatusChangeHandler),
     // Constructing the coordinator starts reacting to the session (it is a no-op with the flag off).
